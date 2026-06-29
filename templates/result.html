@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+
+{% block title %}Resultado - Comparador IEL{% endblock %}
+
+{% block content %}
+  <section class="results">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Resultado</p>
+        <h2>{{ exceeded_count }} excedidos, {{ within_count }} dentro do prazo, {{ total_count }} no geral</h2>
+        {% if comparison_mode_label %}
+          <p class="result-note">Critério usado: {{ comparison_mode_label }}</p>
+        {% endif %}
+        <p class="result-note">Status considerado: {{ selected_status_label or selected_status or 'Todos' }}</p>
+      </div>
+    </div>
+
+    {% if analysis_report %}
+      <div class="analysis-report">
+        <strong>Erros e avisos da análise</strong>
+        <ul>
+          {% for item in analysis_report %}
+            <li class="{{ item.type }}">{{ item.message }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+
+    <div class="export-selectors">
+      <form action="{{ url_for('download_selected') }}" method="get">
+        <input type="hidden" name="export_id" value="{{ export_id }}">
+        <input type="hidden" name="kind" value="excel">
+        <label>
+          <span>Exportar Excel</span>
+          <select name="group">
+            <option value="geral">Geral</option>
+            <option value="excedidos">Excedidos</option>
+            <option value="dentro">Dentro do prazo</option>
+          </select>
+        </label>
+        <button type="submit">Baixar Excel</button>
+      </form>
+      <form action="{{ url_for('download_selected') }}" method="get">
+        <input type="hidden" name="export_id" value="{{ export_id }}">
+        <input type="hidden" name="kind" value="pdf">
+        <label>
+          <span>Exportar PDF</span>
+          <select name="group">
+            <option value="geral">Geral</option>
+            <option value="excedidos">Excedidos</option>
+            <option value="dentro">Dentro do prazo</option>
+          </select>
+        </label>
+        <button type="submit">Baixar PDF</button>
+      </form>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>CPF</th>
+            <th>Nome</th>
+            <th>Status</th>
+            <th>Inicio</th>
+            <th>Fim</th>
+            <th>Contratos</th>
+            <th>Dias</th>
+            <th>Anos</th>
+            <th>Excedente</th>
+            <th>Resultado</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in result %}
+            <tr class="{{ 'danger' if row.resultado == 'Ultrapassou 2 anos' else '' }}">
+              <td>{{ row.cpf }}</td>
+              <td>{{ row.nome }}</td>
+              <td>{{ row.status_atual }}</td>
+              <td>{{ row.primeiro_inicio }}</td>
+              <td>{{ row.ultimo_fim }}</td>
+              <td>{{ row.qtd_contratos }}</td>
+              <td>{{ row.total_dias }}</td>
+              <td>{{ row.total_anos }}</td>
+              <td>{{ row.dias_excedentes }}</td>
+              <td>{{ row.resultado }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endblock %}

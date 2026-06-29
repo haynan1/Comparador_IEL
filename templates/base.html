@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Comparador IEL{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  </head>
+  <body>
+    <div class="app-layout">
+      <aside class="sidebar">
+        <div class="brand">
+          <p class="eyebrow">Contratos</p>
+          <h1>Comparador IEL</h1>
+          <span class="badge">Limite: 2 anos</span>
+        </div>
+
+        <nav class="side-nav">
+          <a class="{{ 'active' if active_page == 'upload' else '' }}" href="{{ url_for('index') }}">Nova comparação</a>
+          <a class="{{ 'active' if active_page == 'history' else '' }}" href="{{ url_for('history_page') }}">Histórico</a>
+          {% if export_id %}
+            <a class="{{ 'active' if active_page == 'result' else '' }}" href="{{ url_for('result_page', export_id=export_id) }}">Resultado atual</a>
+            <details open>
+              <summary>Exportações</summary>
+              <form action="{{ url_for('download_selected') }}" method="get">
+                <input type="hidden" name="export_id" value="{{ export_id }}">
+                <input type="hidden" name="kind" value="excel">
+                <label>
+                  <span>Excel</span>
+                  <select name="group">
+                    <option value="geral">Geral</option>
+                    <option value="excedidos">Excedidos</option>
+                    <option value="dentro">Dentro do prazo</option>
+                  </select>
+                </label>
+                <button type="submit">Baixar</button>
+              </form>
+              <form action="{{ url_for('download_selected') }}" method="get">
+                <input type="hidden" name="export_id" value="{{ export_id }}">
+                <input type="hidden" name="kind" value="pdf">
+                <label>
+                  <span>PDF</span>
+                  <select name="group">
+                    <option value="geral">Geral</option>
+                    <option value="excedidos">Excedidos</option>
+                    <option value="dentro">Dentro do prazo</option>
+                  </select>
+                </label>
+                <button type="submit">Baixar</button>
+              </form>
+            </details>
+          {% endif %}
+        </nav>
+
+        <form action="{{ url_for('clear_records_route') }}" method="post" class="clear-form">
+          <button class="ghost danger-button" type="submit">Limpar registros</button>
+        </form>
+      </aside>
+
+      <main class="content">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            {% for category, message in messages %}
+              <div class="alert {{ category }}">{{ message }}</div>
+            {% endfor %}
+          {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </body>
+</html>

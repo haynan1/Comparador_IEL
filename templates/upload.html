@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+
+{% block title %}Nova comparação - Comparador IEL{% endblock %}
+
+{% block content %}
+  <section class="panel">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Nova comparação</p>
+        <h2>Envie as planilhas de contratos</h2>
+      </div>
+    </div>
+
+    <form class="upload" action="{{ url_for('inspect') }}" method="post" enctype="multipart/form-data">
+      <label for="files">Planilhas de contratos</label>
+      <input id="files" name="files" type="file" multiple accept=".xlsx,.xls,.xlsm,.xlsb,.ods,.csv" required>
+      <button type="submit">Analisar colunas</button>
+    </form>
+
+    <div class="columns">
+      <div>
+        <strong>Mapeamento automático</strong>
+        <p>A aplicação tenta localizar CPF, Nome, Status, Inicio e Fim sozinha.</p>
+      </div>
+      <div>
+        <strong>Ajuste manual</strong>
+        <p>Antes de comparar, você pode trocar qualquer coluna detectada.</p>
+      </div>
+      <div>
+        <strong>Exportações</strong>
+        <p>Depois do resultado, escolha Geral, Excedidos ou Dentro do prazo em Excel ou PDF.</p>
+      </div>
+    </div>
+  </section>
+{% endblock %}
