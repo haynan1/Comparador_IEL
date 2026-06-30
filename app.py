@@ -7,12 +7,14 @@ import unicodedata
 from datetime import date, datetime
 from pathlib import Path
 from uuid import uuid4
+from xml.sax.saxutils import escape
 
 import pandas as pd
 from flask import Flask, flash, redirect, render_template, request, send_file, url_for
+from openpyxl.styles import Alignment, Font, PatternFill
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from werkzeug.utils import secure_filename
 
@@ -22,25 +24,31 @@ UPLOAD_DIR = BASE_DIR / "uploads"
 EXPORT_DIR = BASE_DIR / "exports"
 HISTORY_FILE = EXPORT_DIR / "history.json"
 ALLOWED_EXTENSIONS = {".xlsx", ".xls", ".xlsm", ".xlsb", ".ods", ".csv"}
-FIELDS = ["cpf", "nome", "status", "inicio", "fim"]
+CORE_FIELDS = ["cpf", "nome", "status", "inicio", "fim"]
+OPTIONAL_FIELDS = ["tce"]
+FIELDS = CORE_FIELDS + OPTIONAL_FIELDS
 FIELD_LABELS = {
     "cpf": "CPF",
     "nome": "Nome",
     "status": "Status",
     "inicio": "Inicio",
     "fim": "Fim",
+    "tce": "TCE",
 }
 EXPORT_GROUPS = {
     "geral": {"sheet": "Geral", "title": "Comparação geral de contratos"},
-    "excedidos": {"sheet": "Excedidos", "title": "Contratos que ultrapassaram 2 anos"},
+    "excedidos": {"sheet": "Excedidos", "title": "Contratos que ultrapassaram o limite"},
+    "detalhes_excedidos": {"sheet": "Detalhes_Excedidos", "title": "Detalhamento dos contratos excedidos"},
     "dentro": {"sheet": "Dentro_Prazo", "title": "Contratos dentro do prazo"},
 }
+DEFAULT_LIMIT_YEARS = 2
 REQUIRED_FIELDS = {
     "cpf": {"cpf", "documento", "cpf servidor", "cpf_servidor"},
     "nome": {"nome", "servidor", "nome servidor", "nome_servidor"},
     "status": {"status", "situacao", "situacao contrato", "situação", "situação contrato"},
     "inicio": {"inicio", "início", "data inicio", "data início", "inicio contrato", "início contrato"},
     "fim": {"fim", "data fim", "termino", "término", "final", "data termino", "data término"},
+    "tce": {"tce", "contrato", "numero contrato", "num contrato", "n contrato"},
 }
 
 app = Flask(__name__)
@@ -72,6 +80,7 @@ def add_history_entry(
     within_count: int,
     mode: str,
     selected_status_label: str,
+    limit_label: str,
 ) -> None:
     today_label = date.today().strftime("%d/%m/%Y")
     labels = {
@@ -89,6 +98,8 @@ def add_history_entry(
             "within_count": within_count,
             "comparison_mode": labels.get(mode, "Somente até hoje"),
             "selected_status": selected_status_label,
+            "detail_export_available": exceeded_count > 0,
+            "limit_label": limit_label,
         },
     )
     save_history(history[:50])
@@ -109,10 +120,14 @@ def base_context(**context):
         "history": load_history(),
         "today_label": date.today().strftime("%d/%m/%Y"),
         "field_labels": FIELD_LABELS,
+        "core_fields": CORE_FIELDS,
+        "optional_fields": OPTIONAL_FIELDS,
         "analysis_report": [],
         "status_values": [],
         "selected_status_label": "Todos",
         "selected_status": None,
+        "limit_years": DEFAULT_LIMIT_YEARS,
+        "limit_label": "2 anos",
     }
     defaults.update(context)
     return defaults
@@ -151,6 +166,32 @@ def selected_statuses_from_form(form) -> list[str]:
 
 def format_status_selection(selected_statuses: list[str]) -> str:
     return "Todos" if not selected_statuses else ", ".join(selected_statuses)
+
+
+def format_date(value: object) -> str:
+    if pd.isna(value):
+        return ""
+    return pd.Timestamp(value).strftime("%d/%m/%Y")
+
+
+def parse_limit_years(value: object) -> float:
+    text = str(value or "").strip().replace(",", ".")
+    try:
+        limit = float(text)
+    except ValueError:
+        return DEFAULT_LIMIT_YEARS
+    if limit <= 0:
+        return DEFAULT_LIMIT_YEARS
+    return min(limit, 50)
+
+
+def format_limit_label(limit_years: float) -> str:
+    if float(limit_years).is_integer():
+        value = str(int(limit_years))
+    else:
+        value = f"{limit_years:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+    unit = "ano" if value == "1" else "anos"
+    return f"{value} {unit}"
 
 
 def normalize_text(value: object) -> str:
@@ -250,6 +291,7 @@ def inspect_uploads(files: list) -> list[dict]:
                 "saved_name": saved_name,
                 "columns": columns,
                 "mapping": mapping,
+                "core_mapping_complete": all(field in mapping for field in CORE_FIELDS),
                 "preview": preview,
                 "status_values": status_values,
             }
@@ -278,12 +320,15 @@ def prepare_contracts_from_mapping(form) -> tuple[pd.DataFrame, list[dict]]:
         frame.columns = [str(column).strip() for column in frame.columns]
 
         mapping = {field: form.get(f"file_{index}_{field}", "") for field in FIELDS}
-        missing = [FIELD_LABELS[field] for field, column in mapping.items() if column not in frame.columns]
+        missing = [FIELD_LABELS[field] for field in CORE_FIELDS if mapping.get(field) not in frame.columns]
         if missing:
             raise ValueError(f"Mapeamento incompleto em {original_name}: {', '.join(missing)}.")
 
-        selected = frame[[mapping[field] for field in FIELDS]].copy()
-        selected.columns = FIELDS
+        selected = frame[[mapping[field] for field in CORE_FIELDS]].copy()
+        selected.columns = CORE_FIELDS
+        for field in OPTIONAL_FIELDS:
+            column = mapping.get(field)
+            selected[field] = frame[column] if column in frame.columns else ""
         selected["arquivo_origem"] = original_name
         selected["linha_origem"] = selected.index + 2
         frames.append(selected)
@@ -295,6 +340,7 @@ def prepare_contracts_from_mapping(form) -> tuple[pd.DataFrame, list[dict]]:
     contracts["cpf"] = contracts["cpf"].apply(normalize_cpf)
     contracts["nome"] = contracts["nome"].fillna("").astype(str).str.strip()
     contracts["status"] = contracts["status"].fillna("").astype(str).str.strip()
+    contracts["tce"] = contracts["tce"].fillna("").astype(str).str.strip()
     contracts["inicio"] = pd.to_datetime(contracts["inicio"], dayfirst=True, errors="coerce")
     contracts["fim"] = pd.to_datetime(contracts["fim"], dayfirst=True, errors="coerce")
 
@@ -335,6 +381,7 @@ def prepare_contracts_from_mapping(form) -> tuple[pd.DataFrame, list[dict]]:
     contracts["fim_calculado"] = contracts["fim"].fillna(today)
     if comparison_date_mode == "today":
         contracts["fim_calculado"] = contracts["fim_calculado"].clip(upper=today)
+    contracts.loc[inverted_dates, "fim_calculado"] = contracts.loc[inverted_dates, "inicio"] - pd.Timedelta(days=1)
     contracts = contracts[contracts["cpf"].ne("") & contracts["inicio"].notna()].copy()
 
     if contracts.empty:
@@ -369,33 +416,39 @@ def prepare_contracts_from_mapping(form) -> tuple[pd.DataFrame, list[dict]]:
     return contracts, report
 
 
+def merged_intervals(group: pd.DataFrame) -> list[list[pd.Timestamp]]:
+    intervals = (
+        group[["inicio", "fim_calculado"]]
+        .sort_values(["inicio", "fim_calculado"])
+        .itertuples(index=False, name=None)
+    )
+    merged: list[list[pd.Timestamp]] = []
+    for start, end in intervals:
+        if end < start:
+            continue
+        if not merged or start > merged[-1][1] + pd.Timedelta(days=1):
+            merged.append([start, end])
+        elif end > merged[-1][1]:
+            merged[-1][1] = end
+    return merged
+
+
 def summarize_contracts(contracts: pd.DataFrame) -> pd.DataFrame:
     rows = []
 
     for cpf, group in contracts.groupby("cpf"):
-        intervals = (
-            group[["inicio", "fim_calculado"]]
-            .sort_values(["inicio", "fim_calculado"])
-            .itertuples(index=False, name=None)
-        )
-        merged: list[list[pd.Timestamp]] = []
-        for start, end in intervals:
-            if end < start:
-                end = start
-            if not merged or start > merged[-1][1] + pd.Timedelta(days=1):
-                merged.append([start, end])
-            elif end > merged[-1][1]:
-                merged[-1][1] = end
-
+        merged = merged_intervals(group)
         total_days = sum((end - start).days + 1 for start, end in merged)
         latest = group.sort_values(["fim_calculado", "inicio"]).iloc[-1]
+        first_start = min(start for start, _ in merged) if merged else group["inicio"].min()
+        last_end = max(end for _, end in merged) if merged else group["inicio"].min()
         rows.append(
             {
                 "cpf": cpf,
                 "nome": latest["nome"],
                 "status_atual": latest["status"],
-                "primeiro_inicio": min(start for start, _ in merged),
-                "ultimo_fim": max(end for _, end in merged),
+                "primeiro_inicio": first_start,
+                "ultimo_fim": last_end,
                 "total_dias": total_days,
                 "qtd_contratos": len(group),
                 "arquivos": ", ".join(sorted(set(group["arquivo_origem"]))),
@@ -405,16 +458,163 @@ def summarize_contracts(contracts: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def build_exceeded_details(contracts: pd.DataFrame, result: pd.DataFrame) -> list[dict]:
+    exceeded = result[result["dias_excedentes"] > 0].copy()
+    details = []
+
+    for _, summary in exceeded.iterrows():
+        group = contracts[contracts["cpf"] == summary["cpf"]].sort_values(["inicio", "fim_calculado", "tce"])
+        periods = [
+            {
+                "inicio": format_date(start),
+                "fim": format_date(end),
+                "dias": int((end - start).days + 1),
+            }
+            for start, end in merged_intervals(group)
+        ]
+        records = []
+        for _, row in group.iterrows():
+            records.append(
+                {
+                    "tce": row["tce"] or "Sem TCE",
+                    "status": row["status"],
+                    "inicio": format_date(row["inicio"]),
+                    "fim_planilha": format_date(row["fim"]),
+                    "fim_considerado": format_date(row["fim_calculado"]),
+                    "dias": int(row["dias_contrato"]),
+                    "arquivo_origem": row["arquivo_origem"],
+                    "linha_origem": int(row["linha_origem"]),
+                }
+            )
+
+        details.append(
+            {
+                "cpf": summary["cpf"],
+                "nome": summary["nome"],
+                "status_atual": summary["status_atual"],
+                "qtd_contratos": int(summary["qtd_contratos"]),
+                "total_dias": int(summary["total_dias"]),
+                "total_anos": float(summary["total_anos"]),
+                "dias_excedentes": int(summary["dias_excedentes"]),
+                "primeiro_inicio": summary["primeiro_inicio"],
+                "ultimo_fim": summary["ultimo_fim"],
+                "periodos": periods,
+                "contratos": records,
+            }
+        )
+
+    return details
+
+
+def flatten_exceeded_details(details: list[dict]) -> pd.DataFrame:
+    columns = [
+        "cpf",
+        "nome",
+        "status_atual",
+        "qtd_contratos_servidor",
+        "total_dias_servidor",
+        "total_anos_servidor",
+        "dias_excedentes",
+        "periodos_consolidados",
+        "tce",
+        "status_contrato",
+        "inicio",
+        "fim_planilha",
+        "fim_considerado",
+        "dias_contrato",
+        "arquivo_origem",
+        "linha_origem",
+    ]
+    rows = []
+    for person in details:
+        consolidated_periods = "; ".join(
+            f"{period['inicio']} a {period['fim']} ({period['dias']} dias)"
+            for period in person["periodos"]
+        )
+        for contract in person["contratos"]:
+            rows.append(
+                {
+                    "cpf": person["cpf"],
+                    "nome": person["nome"],
+                    "status_atual": person["status_atual"],
+                    "qtd_contratos_servidor": person["qtd_contratos"],
+                    "total_dias_servidor": person["total_dias"],
+                    "total_anos_servidor": person["total_anos"],
+                    "dias_excedentes": person["dias_excedentes"],
+                    "periodos_consolidados": consolidated_periods,
+                    "tce": contract["tce"],
+                    "status_contrato": contract["status"],
+                    "inicio": contract["inicio"],
+                    "fim_planilha": contract["fim_planilha"],
+                    "fim_considerado": contract["fim_considerado"],
+                    "dias_contrato": contract["dias"],
+                    "arquivo_origem": contract["arquivo_origem"],
+                    "linha_origem": contract["linha_origem"],
+                }
+            )
+
+    return pd.DataFrame(rows, columns=columns)
+
+
+def detail_summary_frame(details: list[dict]) -> pd.DataFrame:
+    columns = [
+        "cpf",
+        "nome",
+        "status_atual",
+        "primeiro_inicio",
+        "ultimo_fim",
+        "qtd_contratos",
+        "total_dias",
+        "total_anos",
+        "dias_excedentes",
+    ]
+    return pd.DataFrame(
+        [
+            {
+                "cpf": person["cpf"],
+                "nome": person["nome"],
+                "status_atual": person["status_atual"],
+                "primeiro_inicio": person["primeiro_inicio"],
+                "ultimo_fim": person["ultimo_fim"],
+                "qtd_contratos": person["qtd_contratos"],
+                "total_dias": person["total_dias"],
+                "total_anos": person["total_anos"],
+                "dias_excedentes": person["dias_excedentes"],
+            }
+            for person in details
+        ],
+        columns=columns,
+    )
+
+
+def detail_periods_frame(details: list[dict]) -> pd.DataFrame:
+    columns = ["cpf", "nome", "inicio_periodo", "fim_periodo", "dias_periodo"]
+    rows = []
+    for person in details:
+        for period in person["periodos"]:
+            rows.append(
+                {
+                    "cpf": person["cpf"],
+                    "nome": person["nome"],
+                    "inicio_periodo": period["inicio"],
+                    "fim_periodo": period["fim"],
+                    "dias_periodo": period["dias"],
+                }
+            )
+    return pd.DataFrame(rows, columns=columns)
+
+
 def compare_contracts(contracts: pd.DataFrame, limit_years: float = 2) -> pd.DataFrame:
     limit_days = int(limit_years * 365)
+    limit_label = format_limit_label(limit_years)
     grouped = summarize_contracts(contracts).sort_values(["total_dias", "nome"], ascending=[False, True])
     grouped["total_anos"] = (grouped["total_dias"] / 365).round(2)
-    grouped["ultrapassou_2_anos"] = grouped["total_dias"] > limit_days
+    grouped["ultrapassou_limite"] = grouped["total_dias"] > limit_days
     grouped["dias_excedentes"] = (grouped["total_dias"] - limit_days).clip(lower=0)
     grouped["primeiro_inicio"] = grouped["primeiro_inicio"].dt.strftime("%d/%m/%Y")
     grouped["ultimo_fim"] = grouped["ultimo_fim"].dt.strftime("%d/%m/%Y")
-    grouped["resultado"] = grouped["ultrapassou_2_anos"].map(
-        {True: "Ultrapassou 2 anos", False: "Dentro do limite"}
+    grouped["resultado"] = grouped["ultrapassou_limite"].map(
+        {True: f"Ultrapassou {limit_label}", False: "Dentro do limite"}
     )
     return grouped[
         [
@@ -435,26 +635,233 @@ def compare_contracts(contracts: pd.DataFrame, limit_years: float = 2) -> pd.Dat
 
 def filtered_result(result: pd.DataFrame, group: str) -> pd.DataFrame:
     if group == "excedidos":
-        return result[result["resultado"] == "Ultrapassou 2 anos"].copy()
+        return result[result["dias_excedentes"] > 0].copy()
     if group == "dentro":
-        return result[result["resultado"] == "Dentro do limite"].copy()
+        return result[result["dias_excedentes"] <= 0].copy()
     return result.copy()
 
 
-def save_excel(result: pd.DataFrame, export_id: str, group: str) -> Path:
+def style_excel_worksheet(worksheet, widths: dict[str, int] | None = None) -> None:
+    header_fill = PatternFill("solid", fgColor="1F2937")
+    header_font = Font(color="FFFFFF", bold=True)
+    worksheet.freeze_panes = "A2"
+    for cell in worksheet[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=False)
+
+    for column_cells in worksheet.columns:
+        header = str(column_cells[0].value or "")
+        max_length = max(len(str(cell.value or "")) for cell in column_cells)
+        width = widths.get(header, min(max_length + 2, 38)) if widths else min(max_length + 2, 45)
+        worksheet.column_dimensions[column_cells[0].column_letter].width = width
+        for cell in column_cells[1:]:
+            cell.alignment = Alignment(vertical="top", wrap_text=False, shrink_to_fit=False)
+
+
+def save_excel(data: pd.DataFrame, export_id: str, group: str) -> Path:
     path = EXPORT_DIR / f"comparacao_{group}_{export_id}.xlsx"
     sheet_name = EXPORT_GROUPS[group]["sheet"]
     with pd.ExcelWriter(path, engine="openpyxl") as writer:
-        result.to_excel(writer, index=False, sheet_name=sheet_name)
+        data.to_excel(writer, index=False, sheet_name=sheet_name)
         worksheet = writer.sheets[sheet_name]
-        worksheet.freeze_panes = "A2"
-        for column_cells in worksheet.columns:
-            max_length = max(len(str(cell.value or "")) for cell in column_cells)
-            worksheet.column_dimensions[column_cells[0].column_letter].width = min(max_length + 2, 45)
+        style_excel_worksheet(worksheet)
     return path
 
 
-def save_pdf(result: pd.DataFrame, export_id: str, group: str) -> Path:
+def save_detail_excel(details: list[dict], export_id: str) -> Path:
+    path = EXPORT_DIR / f"comparacao_detalhes_excedidos_{export_id}.xlsx"
+    summary = detail_summary_frame(details)
+    periods = detail_periods_frame(details)
+    contracts = flatten_exceeded_details(details).drop(columns=["periodos_consolidados"], errors="ignore")
+
+    with pd.ExcelWriter(path, engine="openpyxl") as writer:
+        summary.to_excel(writer, index=False, sheet_name="Resumo")
+        periods.to_excel(writer, index=False, sheet_name="Periodos")
+        contracts.to_excel(writer, index=False, sheet_name="Contratos")
+
+        style_excel_worksheet(
+            writer.sheets["Resumo"],
+            {
+                "cpf": 16,
+                "nome": 34,
+                "status_atual": 20,
+                "primeiro_inicio": 16,
+                "ultimo_fim": 16,
+                "qtd_contratos": 15,
+                "total_dias": 13,
+                "total_anos": 13,
+                "dias_excedentes": 16,
+            },
+        )
+        style_excel_worksheet(
+            writer.sheets["Periodos"],
+            {
+                "cpf": 16,
+                "nome": 34,
+                "inicio_periodo": 16,
+                "fim_periodo": 16,
+                "dias_periodo": 14,
+            },
+        )
+        style_excel_worksheet(
+            writer.sheets["Contratos"],
+            {
+                "cpf": 16,
+                "nome": 34,
+                "status_atual": 18,
+                "qtd_contratos_servidor": 20,
+                "total_dias_servidor": 18,
+                "total_anos_servidor": 18,
+                "dias_excedentes": 16,
+                "tce": 24,
+                "status_contrato": 20,
+                "inicio": 14,
+                "fim_planilha": 16,
+                "fim_considerado": 17,
+                "dias_contrato": 15,
+                "arquivo_origem": 36,
+                "linha_origem": 13,
+            },
+        )
+    return path
+
+
+def pdf_text(value: object, chunk_size: int = 22) -> str:
+    words = str(value or "").split(" ")
+    wrapped = []
+    for word in words:
+        if len(word) <= chunk_size:
+            wrapped.append(word)
+            continue
+        wrapped.append(" ".join(word[index : index + chunk_size] for index in range(0, len(word), chunk_size)))
+    return " ".join(wrapped)
+
+
+def pdf_cell(value: object, style) -> Paragraph:
+    return Paragraph(escape(pdf_text(value)), style)
+
+
+def build_pdf_table(data: list[list], widths: list[int], header_rows: int = 1) -> Table:
+    table = Table(data, colWidths=widths, repeatRows=header_rows)
+    table.hAlign = "LEFT"
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, header_rows - 1), colors.HexColor("#1f2937")),
+                ("TEXTCOLOR", (0, 0), (-1, header_rows - 1), colors.white),
+                ("FONTNAME", (0, 0), (-1, header_rows - 1), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 7.4),
+                ("LEADING", (0, 0), (-1, -1), 8.5),
+                ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#d1d5db")),
+                ("ROWBACKGROUNDS", (0, header_rows), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]
+        )
+    )
+    return table
+
+
+def save_detail_pdf(details: list[dict], export_id: str) -> Path:
+    path = EXPORT_DIR / f"comparacao_detalhes_excedidos_{export_id}.pdf"
+    doc = SimpleDocTemplate(
+        str(path),
+        pagesize=landscape(A4),
+        rightMargin=18,
+        leftMargin=18,
+        topMargin=18,
+        bottomMargin=18,
+    )
+    styles = getSampleStyleSheet()
+    normal = ParagraphStyle(
+        "DetailCell",
+        parent=styles["Normal"],
+        fontSize=7.2,
+        leading=8.2,
+        spaceAfter=0,
+    )
+    person_title = ParagraphStyle(
+        "PersonTitle",
+        parent=styles["Heading3"],
+        fontSize=10.5,
+        leading=12,
+        textColor=colors.HexColor("#111827"),
+        spaceBefore=2,
+        spaceAfter=3,
+    )
+    meta_style = ParagraphStyle(
+        "DetailMeta",
+        parent=styles["Normal"],
+        fontSize=7.5,
+        leading=9,
+        textColor=colors.HexColor("#374151"),
+        spaceAfter=3,
+    )
+    periods_style = ParagraphStyle(
+        "DetailPeriods",
+        parent=styles["Normal"],
+        fontSize=7.2,
+        leading=8.6,
+        textColor=colors.HexColor("#4b5563"),
+        leftIndent=0,
+        spaceAfter=5,
+    )
+    story = [
+        Paragraph(EXPORT_GROUPS["detalhes_excedidos"]["title"], styles["Title"]),
+        Paragraph(f"Gerado em {datetime.now().strftime('%d/%m/%Y %H:%M')}", styles["Normal"]),
+        Spacer(1, 10),
+    ]
+
+    if not details:
+        story.append(Paragraph("Nenhum contrato excedido foi encontrado para detalhamento.", styles["Normal"]))
+        doc.build(story)
+        return path
+
+    for index, person in enumerate(details):
+        if index:
+            story.append(Spacer(1, 12))
+        title = f"{person['nome']} - CPF {person['cpf']}"
+        subtitle = (
+            f"Status: {person['status_atual']} | "
+            f"{person['qtd_contratos']} contrato(s) | "
+            f"{person['total_dias']} dias totais | "
+            f"{person['dias_excedentes']} dias excedentes"
+        )
+        periods_text = "; ".join(
+            f"{period['inicio']} a {period['fim']} ({period['dias']} dias)" for period in person["periodos"]
+        )
+        if not periods_text:
+            periods_text = "Nenhum período consolidado válido."
+
+        story.append(Paragraph(escape(title), person_title))
+        story.append(Paragraph(escape(subtitle), meta_style))
+        story.append(Paragraph(f"<b>Períodos considerados:</b> {escape(periods_text)}", periods_style))
+
+        contract_rows = [["TCE", "Status", "Inicio", "Fim planilha", "Fim considerado", "Dias", "Origem"]]
+        for contract in person["contratos"]:
+            origin = f"{contract['arquivo_origem']} linha {contract['linha_origem']}"
+            contract_rows.append(
+                [
+                    pdf_cell(contract["tce"], normal),
+                    pdf_cell(contract["status"], normal),
+                    contract["inicio"],
+                    contract["fim_planilha"] or "-",
+                    contract["fim_considerado"],
+                    contract["dias"],
+                    pdf_cell(origin, normal),
+                ]
+            )
+        story.append(build_pdf_table(contract_rows, [74, 92, 62, 72, 82, 38, 386]))
+
+    doc.build(story)
+    return path
+
+
+def save_pdf(data: pd.DataFrame, export_id: str, group: str) -> Path:
     path = EXPORT_DIR / f"comparacao_{group}_{export_id}.pdf"
     doc = SimpleDocTemplate(
         str(path),
@@ -471,20 +878,32 @@ def save_pdf(result: pd.DataFrame, export_id: str, group: str) -> Path:
         Spacer(1, 10),
     ]
 
-    pdf_columns = [
-        "cpf",
-        "nome",
-        "status_atual",
-        "primeiro_inicio",
-        "ultimo_fim",
-        "qtd_contratos",
-        "total_dias",
-        "total_anos",
-        "dias_excedentes",
-        "resultado",
-    ]
-    data = [pdf_columns] + result[pdf_columns].astype(str).values.tolist()
-    table = Table(data, repeatRows=1)
+    if group == "detalhes_excedidos":
+        pdf_columns = [
+            "cpf",
+            "nome",
+            "tce",
+            "inicio",
+            "fim_considerado",
+            "dias_contrato",
+            "dias_excedentes",
+            "periodos_consolidados",
+        ]
+    else:
+        pdf_columns = [
+            "cpf",
+            "nome",
+            "status_atual",
+            "primeiro_inicio",
+            "ultimo_fim",
+            "qtd_contratos",
+            "total_dias",
+            "total_anos",
+            "dias_excedentes",
+            "resultado",
+        ]
+    table_data = [pdf_columns] + data.reindex(columns=pdf_columns).fillna("").astype(str).values.tolist()
+    table = Table(table_data, repeatRows=1)
     table.setStyle(
         TableStyle(
             [
@@ -503,8 +922,12 @@ def save_pdf(result: pd.DataFrame, export_id: str, group: str) -> Path:
     return path
 
 
-def save_exports(result: pd.DataFrame, export_id: str) -> None:
+def save_exports(result: pd.DataFrame, exceeded_details: list[dict], export_id: str) -> None:
     for group in EXPORT_GROUPS:
+        if group == "detalhes_excedidos":
+            save_detail_excel(exceeded_details, export_id)
+            save_detail_pdf(exceeded_details, export_id)
+            continue
         data = filtered_result(result, group)
         save_excel(data, export_id, group)
         save_pdf(data, export_id, group)
@@ -539,24 +962,36 @@ def inspect():
 def compare():
     try:
         comparison_date_mode = request.form.get("comparison_date_mode", "today")
+        limit_years = parse_limit_years(request.form.get("limit_years", DEFAULT_LIMIT_YEARS))
+        limit_label = format_limit_label(limit_years)
         comparison_mode_label = (
             f"Somente até hoje ({date.today().strftime('%d/%m/%Y')})"
             if comparison_date_mode == "today"
             else "Data final da planilha"
         )
         contracts, analysis_report = prepare_contracts_from_mapping(request.form)
-        result = compare_contracts(contracts)
+        result = compare_contracts(contracts, limit_years)
+        exceeded_details = build_exceeded_details(contracts, result)
         export_id = uuid4().hex
-        save_exports(result, export_id)
-        exceeded_count = int((result["resultado"] == "Ultrapassou 2 anos").sum())
-        within_count = int((result["resultado"] == "Dentro do limite").sum())
+        exceeded_count = int((result["dias_excedentes"] > 0).sum())
+        within_count = int((result["dias_excedentes"] <= 0).sum())
+        save_exports(result, exceeded_details, export_id)
         selected_statuses = selected_statuses_from_form(request.form)
         selected_status_label = format_status_selection(selected_statuses)
-        add_history_entry(export_id, len(result), exceeded_count, within_count, comparison_date_mode, selected_status_label)
+        add_history_entry(
+            export_id,
+            len(result),
+            exceeded_count,
+            within_count,
+            comparison_date_mode,
+            selected_status_label,
+            limit_label,
+        )
         save_result_payload(
             export_id,
             {
                 "result": json.loads(result.to_json(orient="records", force_ascii=False)),
+                "exceeded_details": exceeded_details,
                 "export_id": export_id,
                 "exceeded_count": exceeded_count,
                 "within_count": within_count,
@@ -565,6 +1000,8 @@ def compare():
                 "analysis_report": analysis_report,
                 "selected_status_label": selected_status_label,
                 "created_at": datetime.now().strftime("%d/%m/%Y %H:%M"),
+                "limit_years": limit_years,
+                "limit_label": limit_label,
             },
         )
         return redirect(url_for("result_page", export_id=export_id))
@@ -580,6 +1017,18 @@ def result_page(export_id: str):
         flash("Resultado não encontrado. Gere uma nova comparação.", "error")
         return redirect(url_for("index"))
     return render_template("result.html", **base_context(active_page="result", **payload))
+
+
+@app.route("/resultado/<export_id>/excedidos")
+def exceeded_details_page(export_id: str):
+    payload = load_result_payload(export_id)
+    if payload is None:
+        flash("Resultado não encontrado. Gere uma nova comparação.", "error")
+        return redirect(url_for("index"))
+    if payload.get("exceeded_count") and not payload.get("exceeded_details"):
+        flash("Este resultado foi gerado antes do detalhamento por TCE. Gere uma nova comparação para ver os contratos excedidos.", "error")
+        return redirect(url_for("result_page", export_id=export_id))
+    return render_template("exceeded_details.html", **base_context(active_page="details", **payload))
 
 
 @app.route("/historico")

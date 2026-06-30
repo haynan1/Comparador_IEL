@@ -14,6 +14,7 @@
 
     <form action="{{ url_for('compare') }}" method="post" data-loading="Comparando...">
       <input type="hidden" name="file_count" value="{{ files|length }}">
+      <input type="hidden" name="limit_years" value="{{ limit_years }}" data-limit-field>
 
       <div class="analysis-options">
         <div class="option-box">
@@ -48,7 +49,7 @@
         </div>
 
         <div class="submit-row top-submit">
-          <button type="submit">Comparar com estas colunas</button>
+          <button class="primary-action" type="submit">Comparar com estas colunas</button>
         </div>
       </div>
 
@@ -62,7 +63,7 @@
             <div>
               <strong>{{ file.original_name }}</strong>
               <p>
-                {% if file.mapping|length == 5 %}
+                {% if file.core_mapping_complete %}
                   Todas as colunas foram identificadas automaticamente.
                 {% else %}
                   Algumas colunas precisam de ajuste manual.
@@ -72,11 +73,24 @@
           </div>
 
           <div class="mapping-grid">
-            {% for field, label in field_labels.items() %}
+            {% for field in core_fields %}
               <label>
-                <span>{{ label }}</span>
+                <span>{{ field_labels[field] }}</span>
                 <select name="file_{{ file_index }}_{{ field }}" required>
                   <option value="">Selecione</option>
+                  {% for column in file.columns %}
+                    <option value="{{ column }}" {{ 'selected' if file.mapping.get(field) == column else '' }}>
+                      {{ column }}
+                    </option>
+                  {% endfor %}
+                </select>
+              </label>
+            {% endfor %}
+            {% for field in optional_fields %}
+              <label>
+                <span>{{ field_labels[field] }} opcional</span>
+                <select name="file_{{ file_index }}_{{ field }}">
+                  <option value="">Nao usar</option>
                   {% for column in file.columns %}
                     <option value="{{ column }}" {{ 'selected' if file.mapping.get(field) == column else '' }}>
                       {{ column }}

@@ -23,6 +23,7 @@
                 {{ item.within_count }} dentro do prazo,
                 {{ item.total_count }} no geral.
                 Critério: {{ item.comparison_mode }}.
+                Limite: {{ item.limit_label or '2 anos' }}.
                 Status: {{ item.selected_status or 'Todos' }}.
               </p>
               <a class="text-link" href="{{ url_for('result_page', export_id=item.export_id) }}">Abrir resultado</a>
@@ -36,6 +37,9 @@
                   <select name="group">
                     <option value="geral">Geral</option>
                     <option value="excedidos">Excedidos</option>
+                    {% if item.detail_export_available %}
+                      <option value="detalhes_excedidos">Detalhes dos excedidos</option>
+                    {% endif %}
                     <option value="dentro">Dentro do prazo</option>
                   </select>
                 </label>
@@ -49,6 +53,9 @@
                   <select name="group">
                     <option value="geral">Geral</option>
                     <option value="excedidos">Excedidos</option>
+                    {% if item.detail_export_available %}
+                      <option value="detalhes_excedidos">Detalhes dos excedidos</option>
+                    {% endif %}
                     <option value="dentro">Dentro do prazo</option>
                   </select>
                 </label>

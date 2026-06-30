@@ -24,13 +24,25 @@ function setupTheme() {
 function setupSidebar() {
   const toggle = document.querySelector(".sidebar-toggle");
 
+  function syncSidebarToggle() {
+    if (!toggle) return;
+    const isCollapsed = document.documentElement.dataset.sidebar === "collapsed";
+    const label = isCollapsed ? "Abrir menu lateral" : "Fechar menu lateral";
+    toggle.setAttribute("aria-label", label);
+    toggle.setAttribute("title", label);
+    toggle.setAttribute("aria-expanded", String(!isCollapsed));
+  }
+
   if (toggle) {
     toggle.addEventListener("click", () => {
       const nextState = document.documentElement.dataset.sidebar === "collapsed" ? "open" : "collapsed";
       document.documentElement.dataset.sidebar = nextState;
       localStorage.setItem("sidebar", nextState);
+      syncSidebarToggle();
     });
   }
+
+  syncSidebarToggle();
 }
 
 function setupMultiSelects() {
@@ -154,8 +166,102 @@ function setupFormLoading() {
   });
 }
 
+function setupClearRecordsModal() {
+  const form = document.querySelector("[data-confirm-clear]");
+  const modal = document.querySelector("[data-clear-modal]");
+  const cancelButton = document.querySelector("[data-clear-cancel]");
+  const confirmButton = document.querySelector("[data-clear-confirm]");
+  let confirmed = false;
+  let lastFocused = null;
+
+  if (!form || !modal || !cancelButton || !confirmButton) return;
+
+  function openModal() {
+    lastFocused = document.activeElement;
+    modal.hidden = false;
+    document.body.classList.add("modal-open");
+    cancelButton.focus();
+  }
+
+  function closeModal() {
+    modal.hidden = true;
+    document.body.classList.remove("modal-open");
+    if (lastFocused && typeof lastFocused.focus === "function") {
+      lastFocused.focus();
+    }
+  }
+
+  form.addEventListener("submit", (event) => {
+    if (confirmed) return;
+    event.preventDefault();
+    openModal();
+  });
+
+  cancelButton.addEventListener("click", closeModal);
+
+  confirmButton.addEventListener("click", () => {
+    confirmed = true;
+    confirmButton.disabled = true;
+    confirmButton.textContent = "Limpando...";
+    form.requestSubmit();
+  });
+
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) {
+      closeModal();
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (!modal.hidden && event.key === "Escape") {
+      closeModal();
+    }
+  });
+}
+
+function setupLimitControl() {
+  const displayInput = document.querySelector("[data-limit-display]");
+  const formFields = Array.from(document.querySelectorAll("[data-limit-field]"));
+  const storageKey = "limitYears";
+
+  if (!displayInput && !formFields.length) return;
+
+  function normalizeLimit(value) {
+    const parsed = Number(String(value || "").replace(",", "."));
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      return "2";
+    }
+    return String(Math.min(parsed, 50));
+  }
+
+  function syncFields(value) {
+    const normalized = normalizeLimit(value);
+    if (displayInput) {
+      displayInput.value = normalized;
+    }
+    formFields.forEach((field) => {
+      field.value = normalized;
+    });
+    localStorage.setItem(storageKey, normalized);
+  }
+
+  const savedValue = localStorage.getItem(storageKey);
+  syncFields(savedValue || (displayInput ? displayInput.value : formFields[0].value));
+
+  if (displayInput) {
+    displayInput.addEventListener("input", () => {
+      syncFields(displayInput.value);
+    });
+    displayInput.addEventListener("blur", () => {
+      syncFields(displayInput.value);
+    });
+  }
+}
+
 setupTheme();
 setupSidebar();
 setupMultiSelects();
 setupDropZone();
 setupFormLoading();
+setupClearRecordsModal();
+setupLimitControl();

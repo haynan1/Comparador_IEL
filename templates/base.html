@@ -21,14 +21,11 @@
     <div class="app-layout">
       <aside class="sidebar">
         <div class="sidebar-top">
-          <div class="brand-mark">CI</div>
+          <button class="brand-mark sidebar-toggle" type="button" aria-label="Fechar menu lateral" aria-expanded="true" title="Fechar menu lateral">CI</button>
           <div class="brand-copy">
             <p class="eyebrow">Contratos</p>
             <h1>Comparador IEL</h1>
           </div>
-          <button class="icon-button sidebar-toggle" type="button" aria-label="Abrir ou fechar menu lateral">
-            <svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
-          </button>
         </div>
 
         <nav class="side-nav" aria-label="Navegação principal">
@@ -52,7 +49,15 @@
               </span>
               <span class="nav-text">Resultado atual</span>
             </a>
-            <details class="sidebar-details" open>
+            {% if exceeded_count and exceeded_details %}
+              <a class="{{ 'active' if active_page == 'details' else '' }}" href="{{ url_for('exceeded_details_page', export_id=export_id) }}" title="Contratos dos excedidos">
+                <span class="nav-icon">
+                  <svg viewBox="0 0 24 24"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>
+                </span>
+                <span class="nav-text">Contratos excedidos</span>
+              </a>
+            {% endif %}
+            <details class="sidebar-details">
               <summary>
                 <span class="nav-icon">
                   <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -67,6 +72,9 @@
                   <select name="group">
                     <option value="geral">Geral</option>
                     <option value="excedidos">Excedidos</option>
+                    {% if exceeded_details %}
+                      <option value="detalhes_excedidos">Detalhes dos excedidos</option>
+                    {% endif %}
                     <option value="dentro">Dentro do prazo</option>
                   </select>
                 </label>
@@ -80,6 +88,9 @@
                   <select name="group">
                     <option value="geral">Geral</option>
                     <option value="excedidos">Excedidos</option>
+                    {% if exceeded_details %}
+                      <option value="detalhes_excedidos">Detalhes dos excedidos</option>
+                    {% endif %}
                     <option value="dentro">Dentro do prazo</option>
                   </select>
                 </label>
@@ -98,8 +109,8 @@
             </span>
             <span class="theme-text">Modo claro</span>
           </button>
-          <form action="{{ url_for('clear_records_route') }}" method="post" class="clear-form">
-            <button class="ghost danger-button" type="submit" onclick="return confirm('Apagar todos os registros do histórico? Essa ação não pode ser desfeita.')">Limpar registros</button>
+          <form action="{{ url_for('clear_records_route') }}" method="post" class="clear-form" data-confirm-clear>
+            <button class="ghost danger-button" type="submit">Limpar registros</button>
           </form>
         </div>
       </aside>
@@ -110,7 +121,15 @@
             <p class="eyebrow">Sistema</p>
             <strong>{% block page_label %}Comparador de contratos{% endblock %}</strong>
           </div>
-          <span class="badge">Limite: 2 anos</span>
+          {% if active_page == 'upload' %}
+            <label class="limit-control">
+              <span>Limite</span>
+              <input type="number" value="{{ limit_years }}" min="0.1" max="50" step="0.1" inputmode="decimal" data-limit-display>
+              <small>anos</small>
+            </label>
+          {% else %}
+            <span class="badge">Limite: {{ limit_label or '2 anos' }}</span>
+          {% endif %}
         </div>
 
         {% with messages = get_flashed_messages(with_categories=true) %}
@@ -123,6 +142,28 @@
 
         {% block content %}{% endblock %}
       </main>
+    </div>
+
+    <div class="modal-backdrop" data-clear-modal hidden>
+      <div class="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="clear-modal-title" aria-describedby="clear-modal-desc">
+        <div class="modal-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 6h18"/>
+            <path d="M8 6V4h8v2"/>
+            <path d="M19 6l-1 14H6L5 6"/>
+            <path d="M10 11v5"/>
+            <path d="M14 11v5"/>
+          </svg>
+        </div>
+        <div class="modal-copy">
+          <h2 id="clear-modal-title">Limpar todos os registros?</h2>
+          <p id="clear-modal-desc">Histórico, uploads temporários e exportações serão apagados. Essa ação não pode ser desfeita.</p>
+        </div>
+        <div class="modal-actions">
+          <button class="ghost" type="button" data-clear-cancel>Cancelar</button>
+          <button class="danger-solid" type="button" data-clear-confirm>Limpar registros</button>
+        </div>
+      </div>
     </div>
   </body>
 </html>
