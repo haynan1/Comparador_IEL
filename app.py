@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import json
 import re
+import secrets
 import unicodedata
 from datetime import date, datetime
 from pathlib import Path
@@ -52,7 +53,7 @@ REQUIRED_FIELDS = {
 }
 
 app = Flask(__name__)
-app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "comparador-iel-dev")
+app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
 
 
@@ -346,7 +347,6 @@ def prepare_contracts_from_mapping(form) -> tuple[pd.DataFrame, list[dict]]:
 
     empty_cpf = contracts["cpf"].eq("")
     invalid_start = contracts["inicio"].isna()
-    invalid_end = contracts["fim"].isna()
     inverted_dates = contracts["fim"].notna() & contracts["inicio"].notna() & (contracts["fim"] < contracts["inicio"])
 
     for _, row in contracts[empty_cpf].head(50).iterrows():
@@ -368,13 +368,6 @@ def prepare_contracts_from_mapping(form) -> tuple[pd.DataFrame, list[dict]]:
             {
                 "type": "warning",
                 "message": f"{row['arquivo_origem']} linha {int(row['linha_origem'])}: data final menor que a inicial. O período foi zerado.",
-            }
-        )
-    if invalid_end.any():
-        report.append(
-            {
-                "type": "warning",
-                "message": f"{int(invalid_end.sum())} registro(s) sem data final válida foram calculados pela data de referência escolhida.",
             }
         )
 
@@ -399,7 +392,19 @@ def prepare_contracts_from_mapping(form) -> tuple[pd.DataFrame, list[dict]]:
             }
         )
         if contracts.empty:
-            raise ValueError("Nenhum registro restou após aplicar o filtro de Status.")
+            raise ValueError(
+                "Nenhum registro restou após aplicar o filtro de Status. "
+                "Verifique se a coluna de Status mapeada corresponde aos status selecionados."
+            )
+
+    missing_end = int(contracts["fim"].isna().sum())
+    if missing_end:
+        report.append(
+            {
+                "type": "warning",
+                "message": f"{missing_end} registro(s) sem data final válida foram calculados pela data de referência escolhida.",
+            }
+        )
 
     duplicate_counts = contracts["cpf"].value_counts()
     duplicate_counts = duplicate_counts[duplicate_counts > 1]
@@ -749,7 +754,7 @@ def save_detail_excel(details: list[dict], export_id: str, suffix: str = "") -> 
 
 
 def pdf_text(value: object, chunk_size: int = 22) -> str:
-    words = str(value or "").split(" ")
+    words = ("" if value is None else str(value)).split(" ")
     wrapped = []
     for word in words:
         if len(word) <= chunk_size:
@@ -893,52 +898,54 @@ def save_pdf(data: pd.DataFrame, export_id: str, group: str) -> Path:
         bottomMargin=18,
     )
     styles = getSampleStyleSheet()
+    cell_style = ParagraphStyle(
+        "GeneralCell",
+        parent=styles["Normal"],
+        fontSize=8,
+        leading=9.5,
+        spaceAfter=0,
+    )
     story = [
         Paragraph(EXPORT_GROUPS[group]["title"], styles["Title"]),
         Paragraph(f"Gerado em {datetime.now().strftime('%d/%m/%Y %H:%M')}", styles["Normal"]),
         Spacer(1, 10),
     ]
 
-    if group == "detalhes_excedidos":
-        pdf_columns = [
-            "cpf",
-            "nome",
-            "tce",
-            "inicio",
-            "fim_considerado",
-            "dias_contrato",
-            "dias_excedentes",
-            "periodos_consolidados",
-        ]
+    pdf_columns = [
+        "cpf",
+        "nome",
+        "status_atual",
+        "primeiro_inicio",
+        "ultimo_fim",
+        "qtd_contratos",
+        "total_dias",
+        "total_anos",
+        "dias_excedentes",
+        "resultado",
+    ]
+    headers = [
+        "CPF",
+        "Nome",
+        "Status",
+        "Inicio",
+        "Fim",
+        "Contratos",
+        "Dias",
+        "Anos",
+        "Excedente",
+        "Resultado",
+    ]
+    widths = [80, 196, 92, 62, 62, 56, 48, 46, 60, 102]
+
+    frame = data.reindex(columns=pdf_columns).fillna("")
+    if frame.empty:
+        story.append(Paragraph("Nenhum registro para este grupo.", styles["Normal"]))
     else:
-        pdf_columns = [
-            "cpf",
-            "nome",
-            "status_atual",
-            "primeiro_inicio",
-            "ultimo_fim",
-            "qtd_contratos",
-            "total_dias",
-            "total_anos",
-            "dias_excedentes",
-            "resultado",
-        ]
-    table_data = [pdf_columns] + data.reindex(columns=pdf_columns).fillna("").astype(str).values.tolist()
-    table = Table(table_data, repeatRows=1)
-    table.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1f2937")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("FONTSIZE", (0, 0), (-1, -1), 8),
-                ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#d1d5db")),
-                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ]
-        )
-    )
-    story.append(table)
+        table_data = [headers]
+        for _, row in frame.iterrows():
+            table_data.append([pdf_cell(row[column], cell_style) for column in pdf_columns])
+        story.append(build_pdf_table(table_data, widths))
+
     doc.build(story)
     return path
 
@@ -970,9 +977,17 @@ def inspect():
                 for status in file.get("status_values", [])
             }
         )
+        limit_years = parse_limit_years(request.form.get("limit_years", DEFAULT_LIMIT_YEARS))
+        limit_label = format_limit_label(limit_years)
         return render_template(
             "review.html",
-            **base_context(active_page="upload", files=files, status_values=status_values),
+            **base_context(
+                active_page="upload",
+                files=files,
+                status_values=status_values,
+                limit_years=limit_years,
+                limit_label=limit_label,
+            ),
         )
     except Exception as exc:
         flash(str(exc), "error")
@@ -1132,4 +1147,5 @@ def download_selected():
 if __name__ == "__main__":
     UPLOAD_DIR.mkdir(exist_ok=True)
     EXPORT_DIR.mkdir(exist_ok=True)
-    app.run(debug=True, port=int(os.environ.get("PORT", "5000")))
+    debug_enabled = os.environ.get("FLASK_DEBUG", "0") == "1"
+    app.run(debug=debug_enabled, port=int(os.environ.get("PORT", "5000")))
