@@ -12,10 +12,63 @@
         {% if comparison_mode_label %}
           <p class="result-note">Critério usado: {{ comparison_mode_label }}</p>
         {% endif %}
-        <p class="result-note">Limite aplicado: {{ limit_label or '2 anos' }}</p>
+        <p class="result-note">
+          Limite aplicado: {{ limit_label or '2 anos' }}{% if limit_days %} ({{ limit_days }} dias, considerando anos bissextos){% endif %}
+        </p>
         <p class="result-note">Status considerado: {{ selected_status_label or selected_status or 'Todos' }}</p>
       </div>
+      {% if exceeded_details or within_details %}
+        <div class="result-cta-group">
+          {% if exceeded_details %}
+            <a class="detail-cta compact-link" href="{{ url_for('exceeded_details_page', export_id=export_id) }}">
+              Detalhes dos excedidos ({{ exceeded_count }})
+            </a>
+          {% endif %}
+          {% if within_details %}
+            <a class="detail-cta compact-link" href="{{ url_for('within_details_page', export_id=export_id) }}">
+              Detalhes dentro do prazo ({{ within_count }})
+            </a>
+          {% endif %}
+        </div>
+      {% endif %}
     </div>
+
+    {% if stats %}
+      <div class="count-flow">
+        <div class="detail-summary-grid">
+          <div>
+            <span>Contratos lidos</span>
+            <strong>{{ '{:,}'.format(stats.linhas_lidas).replace(',', '.') }}</strong>
+          </div>
+          {% if stats.descartadas_invalidas %}
+            <div>
+              <span>Descartados (CPF/data inválidos)</span>
+              <strong>{{ '{:,}'.format(stats.descartadas_invalidas).replace(',', '.') }}</strong>
+            </div>
+          {% endif %}
+          {% if stats.removidas_status %}
+            <div>
+              <span>Removidos pelo filtro de status</span>
+              <strong>{{ '{:,}'.format(stats.removidas_status).replace(',', '.') }}</strong>
+            </div>
+          {% endif %}
+          <div>
+            <span>Contratos considerados</span>
+            <strong>{{ '{:,}'.format(stats.contratos_considerados).replace(',', '.') }}</strong>
+          </div>
+          <div>
+            <span>Servidores (CPFs únicos)</span>
+            <strong>{{ '{:,}'.format(stats.servidores).replace(',', '.') }}</strong>
+          </div>
+        </div>
+        <p class="result-note count-flow-note">
+          {{ '{:,}'.format(stats.contratos_considerados).replace(',', '.') }} contratos pertencem a
+          {{ '{:,}'.format(stats.servidores).replace(',', '.') }} servidores distintos. A tabela mostra
+          <strong>uma linha por servidor</strong> (CPF), somando o tempo de todos os contratos dele — por isso o
+          total de linhas é menor que o de contratos enviados.
+        </p>
+      </div>
+    {% endif %}
 
     {% if analysis_report %}
       <div class="analysis-report">
@@ -61,6 +114,8 @@
               <td>
                 {% if row.dias_excedentes > 0 and exceeded_details %}
                   <a class="table-link" href="{{ url_for('exceeded_details_page', export_id=export_id) }}#cpf-{{ row.cpf }}">Abrir</a>
+                {% elif row.dias_excedentes <= 0 and within_details %}
+                  <a class="table-link" href="{{ url_for('within_details_page', export_id=export_id) }}#cpf-{{ row.cpf }}">Abrir</a>
                 {% else %}
                   -
                 {% endif %}

@@ -41,6 +41,9 @@
                       <option value="detalhes_excedidos">Detalhes dos excedidos</option>
                     {% endif %}
                     <option value="dentro">Dentro do prazo</option>
+                    {% if item.within_detail_export_available %}
+                      <option value="detalhes_dentro">Detalhes dentro do prazo</option>
+                    {% endif %}
                   </select>
                 </label>
                 <button type="submit">Baixar</button>
@@ -57,6 +60,9 @@
                       <option value="detalhes_excedidos">Detalhes dos excedidos</option>
                     {% endif %}
                     <option value="dentro">Dentro do prazo</option>
+                    {% if item.within_detail_export_available %}
+                      <option value="detalhes_dentro">Detalhes dentro do prazo</option>
+                    {% endif %}
                   </select>
                 </label>
                 <button type="submit">Baixar</button>

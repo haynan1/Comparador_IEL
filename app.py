@@ -41,8 +41,17 @@ EXPORT_GROUPS = {
     "excedidos": {"sheet": "Excedidos", "title": "Contratos que ultrapassaram o limite"},
     "detalhes_excedidos": {"sheet": "Detalhes_Excedidos", "title": "Detalhamento dos contratos excedidos"},
     "dentro": {"sheet": "Dentro_Prazo", "title": "Contratos dentro do prazo"},
+    "detalhes_dentro": {"sheet": "Detalhes_Dentro", "title": "Detalhamento dos contratos dentro do prazo"},
+}
+# Grupos de detalhamento por servidor e a chave do payload de onde cada um lê os dados.
+DETAIL_GROUPS = {
+    "detalhes_excedidos": "exceeded_details",
+    "detalhes_dentro": "within_details",
 }
 DEFAULT_LIMIT_YEARS = 2
+# Média de dias por ano considerando bissextos (365 dias + 1/4 de dia).
+# Evita o desvio sistemático de ~1 dia a cada 4 anos que ocorre com o valor fixo 365.
+DAYS_PER_YEAR = 365.25
 REQUIRED_FIELDS = {
     "cpf": {"cpf", "documento", "cpf servidor", "cpf_servidor"},
     "nome": {"nome", "servidor", "nome servidor", "nome_servidor"},
@@ -100,6 +109,7 @@ def add_history_entry(
             "comparison_mode": labels.get(mode, "Somente até hoje"),
             "selected_status": selected_status_label,
             "detail_export_available": exceeded_count > 0,
+            "within_detail_export_available": within_count > 0,
             "limit_label": limit_label,
         },
     )
@@ -338,6 +348,7 @@ def prepare_contracts_from_mapping(form) -> tuple[pd.DataFrame, list[dict]]:
         raise ValueError("Nenhum arquivo foi informado para comparação.")
 
     contracts = pd.concat(frames, ignore_index=True)
+    linhas_lidas = len(contracts)
     contracts["cpf"] = contracts["cpf"].apply(normalize_cpf)
     contracts["nome"] = contracts["nome"].fillna("").astype(str).str.strip()
     contracts["status"] = contracts["status"].fillna("").astype(str).str.strip()
@@ -375,15 +386,18 @@ def prepare_contracts_from_mapping(form) -> tuple[pd.DataFrame, list[dict]]:
     if comparison_date_mode == "today":
         contracts["fim_calculado"] = contracts["fim_calculado"].clip(upper=today)
     contracts.loc[inverted_dates, "fim_calculado"] = contracts.loc[inverted_dates, "inicio"] - pd.Timedelta(days=1)
+    descartadas_invalidas = int((empty_cpf | invalid_start).sum())
     contracts = contracts[contracts["cpf"].ne("") & contracts["inicio"].notna()].copy()
 
     if contracts.empty:
         raise ValueError("Nenhum registro válido foi encontrado. Confira CPF e data de início.")
 
+    removidas_status = 0
     selected_statuses = selected_statuses_from_form(form)
     if selected_statuses:
         before_filter = len(contracts)
         contracts = contracts[contracts["status"].isin(selected_statuses)].copy()
+        removidas_status = before_filter - len(contracts)
         selected_status_label = format_status_selection(selected_statuses)
         report.append(
             {
@@ -418,7 +432,15 @@ def prepare_contracts_from_mapping(form) -> tuple[pd.DataFrame, list[dict]]:
 
     contracts["dias_contrato"] = (contracts["fim_calculado"] - contracts["inicio"]).dt.days + 1
     contracts["dias_contrato"] = contracts["dias_contrato"].clip(lower=0)
-    return contracts, report
+
+    stats = {
+        "linhas_lidas": linhas_lidas,
+        "descartadas_invalidas": descartadas_invalidas,
+        "removidas_status": int(removidas_status),
+        "contratos_considerados": len(contracts),
+        "servidores": int(contracts["cpf"].nunique()),
+    }
+    return contracts, report, stats
 
 
 def merged_intervals(group: pd.DataFrame) -> list[list[pd.Timestamp]]:
@@ -463,11 +485,10 @@ def summarize_contracts(contracts: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def build_exceeded_details(contracts: pd.DataFrame, result: pd.DataFrame) -> list[dict]:
-    exceeded = result[result["dias_excedentes"] > 0].copy()
+def build_person_details(contracts: pd.DataFrame, subset: pd.DataFrame) -> list[dict]:
     details = []
 
-    for _, summary in exceeded.iterrows():
+    for _, summary in subset.iterrows():
         group = contracts[contracts["cpf"] == summary["cpf"]].sort_values(["inicio", "fim_calculado", "tce"])
         periods = [
             {
@@ -509,6 +530,14 @@ def build_exceeded_details(contracts: pd.DataFrame, result: pd.DataFrame) -> lis
         )
 
     return details
+
+
+def build_exceeded_details(contracts: pd.DataFrame, result: pd.DataFrame) -> list[dict]:
+    return build_person_details(contracts, result[result["dias_excedentes"] > 0].copy())
+
+
+def build_within_details(contracts: pd.DataFrame, result: pd.DataFrame) -> list[dict]:
+    return build_person_details(contracts, result[result["dias_excedentes"] <= 0].copy())
 
 
 def detail_status_values(details: list[dict]) -> list[str]:
@@ -631,12 +660,12 @@ def detail_periods_frame(details: list[dict]) -> pd.DataFrame:
 
 
 def compare_contracts(contracts: pd.DataFrame, limit_years: float = 2) -> pd.DataFrame:
-    limit_days = int(limit_years * 365)
+    limit_days = round(limit_years * DAYS_PER_YEAR)
     limit_label = format_limit_label(limit_years)
     grouped = summarize_contracts(contracts).sort_values(["total_dias", "nome"], ascending=[False, True])
-    grouped["total_anos"] = (grouped["total_dias"] / 365).round(2)
-    grouped["ultrapassou_limite"] = grouped["total_dias"] > limit_days
-    grouped["dias_excedentes"] = (grouped["total_dias"] - limit_days).clip(lower=0)
+    grouped["total_anos"] = (grouped["total_dias"] / DAYS_PER_YEAR).round(2)
+    grouped["dias_excedentes"] = (grouped["total_dias"] - limit_days).clip(lower=0).astype(int)
+    grouped["ultrapassou_limite"] = grouped["dias_excedentes"] > 0
     grouped["primeiro_inicio"] = grouped["primeiro_inicio"].dt.strftime("%d/%m/%Y")
     grouped["ultimo_fim"] = grouped["ultimo_fim"].dt.strftime("%d/%m/%Y")
     grouped["resultado"] = grouped["ultrapassou_limite"].map(
@@ -695,8 +724,8 @@ def save_excel(data: pd.DataFrame, export_id: str, group: str) -> Path:
     return path
 
 
-def save_detail_excel(details: list[dict], export_id: str, suffix: str = "") -> Path:
-    path = EXPORT_DIR / f"comparacao_detalhes_excedidos{suffix}_{export_id}.xlsx"
+def save_detail_excel(details: list[dict], export_id: str, suffix: str = "", group: str = "detalhes_excedidos") -> Path:
+    path = EXPORT_DIR / f"comparacao_{group}{suffix}_{export_id}.xlsx"
     summary = detail_summary_frame(details)
     periods = detail_periods_frame(details)
     contracts = flatten_exceeded_details(details).drop(columns=["periodos_consolidados"], errors="ignore")
@@ -792,8 +821,8 @@ def build_pdf_table(data: list[list], widths: list[int], header_rows: int = 1) -
     return table
 
 
-def save_detail_pdf(details: list[dict], export_id: str, suffix: str = "") -> Path:
-    path = EXPORT_DIR / f"comparacao_detalhes_excedidos{suffix}_{export_id}.pdf"
+def save_detail_pdf(details: list[dict], export_id: str, suffix: str = "", group: str = "detalhes_excedidos") -> Path:
+    path = EXPORT_DIR / f"comparacao_{group}{suffix}_{export_id}.pdf"
     doc = SimpleDocTemplate(
         str(path),
         pagesize=landscape(A4),
@@ -837,13 +866,13 @@ def save_detail_pdf(details: list[dict], export_id: str, suffix: str = "") -> Pa
         spaceAfter=5,
     )
     story = [
-        Paragraph(EXPORT_GROUPS["detalhes_excedidos"]["title"], styles["Title"]),
+        Paragraph(EXPORT_GROUPS[group]["title"], styles["Title"]),
         Paragraph(f"Gerado em {datetime.now().strftime('%d/%m/%Y %H:%M')}", styles["Normal"]),
         Spacer(1, 10),
     ]
 
     if not details:
-        story.append(Paragraph("Nenhum contrato excedido foi encontrado para detalhamento.", styles["Normal"]))
+        story.append(Paragraph("Nenhum servidor foi encontrado para detalhamento.", styles["Normal"]))
         doc.build(story)
         return path
 
@@ -851,11 +880,16 @@ def save_detail_pdf(details: list[dict], export_id: str, suffix: str = "") -> Pa
         if index:
             story.append(Spacer(1, 12))
         title = f"{person['nome']} - CPF {person['cpf']}"
+        situacao = (
+            f"{person['dias_excedentes']} dias excedentes"
+            if person["dias_excedentes"] > 0
+            else "dentro do limite"
+        )
         subtitle = (
             f"Status: {person['status_atual']} | "
             f"{person['qtd_contratos']} contrato(s) | "
             f"{person['total_dias']} dias totais | "
-            f"{person['dias_excedentes']} dias excedentes"
+            f"{situacao}"
         )
         periods_text = "; ".join(
             f"{period['inicio']} a {period['fim']} ({period['dias']} dias)" for period in person["periodos"]
@@ -950,11 +984,21 @@ def save_pdf(data: pd.DataFrame, export_id: str, group: str) -> Path:
     return path
 
 
-def save_exports(result: pd.DataFrame, exceeded_details: list[dict], export_id: str) -> None:
+def save_exports(
+    result: pd.DataFrame,
+    exceeded_details: list[dict],
+    within_details: list[dict],
+    export_id: str,
+) -> None:
+    detail_sources = {
+        "detalhes_excedidos": exceeded_details,
+        "detalhes_dentro": within_details,
+    }
     for group in EXPORT_GROUPS:
-        if group == "detalhes_excedidos":
-            save_detail_excel(exceeded_details, export_id)
-            save_detail_pdf(exceeded_details, export_id)
+        if group in detail_sources:
+            details = detail_sources[group]
+            save_detail_excel(details, export_id, group=group)
+            save_detail_pdf(details, export_id, group=group)
             continue
         data = filtered_result(result, group)
         save_excel(data, export_id, group)
@@ -1005,13 +1049,14 @@ def compare():
             if comparison_date_mode == "today"
             else "Data final da planilha"
         )
-        contracts, analysis_report = prepare_contracts_from_mapping(request.form)
+        contracts, analysis_report, stats = prepare_contracts_from_mapping(request.form)
         result = compare_contracts(contracts, limit_years)
         exceeded_details = build_exceeded_details(contracts, result)
+        within_details = build_within_details(contracts, result)
         export_id = uuid4().hex
         exceeded_count = int((result["dias_excedentes"] > 0).sum())
         within_count = int((result["dias_excedentes"] <= 0).sum())
-        save_exports(result, exceeded_details, export_id)
+        save_exports(result, exceeded_details, within_details, export_id)
         selected_statuses = selected_statuses_from_form(request.form)
         selected_status_label = format_status_selection(selected_statuses)
         add_history_entry(
@@ -1028,6 +1073,7 @@ def compare():
             {
                 "result": json.loads(result.to_json(orient="records", force_ascii=False)),
                 "exceeded_details": exceeded_details,
+                "within_details": within_details,
                 "export_id": export_id,
                 "exceeded_count": exceeded_count,
                 "within_count": within_count,
@@ -1038,6 +1084,8 @@ def compare():
                 "created_at": datetime.now().strftime("%d/%m/%Y %H:%M"),
                 "limit_years": limit_years,
                 "limit_label": limit_label,
+                "stats": stats,
+                "limit_days": round(limit_years * DAYS_PER_YEAR),
             },
         )
         return redirect(url_for("result_page", export_id=export_id))
@@ -1069,6 +1117,25 @@ def exceeded_details_page(export_id: str):
         **base_context(
             active_page="details",
             detail_status_values=detail_status_values(payload.get("exceeded_details", [])),
+            **payload,
+        ),
+    )
+
+
+@app.route("/resultado/<export_id>/dentro")
+def within_details_page(export_id: str):
+    payload = load_result_payload(export_id)
+    if payload is None:
+        flash("Resultado não encontrado. Gere uma nova comparação.", "error")
+        return redirect(url_for("index"))
+    if payload.get("within_count") and "within_details" not in payload:
+        flash("Este resultado foi gerado antes do detalhamento dos contratos dentro do prazo. Gere uma nova comparação para visualizá-los.", "error")
+        return redirect(url_for("result_page", export_id=export_id))
+    return render_template(
+        "within_details.html",
+        **base_context(
+            active_page="within",
+            detail_status_values=detail_status_values(payload.get("within_details", [])),
             **payload,
         ),
     )
@@ -1108,7 +1175,7 @@ def download(export_id: str, group: str, kind: str):
     return send_file(path, as_attachment=True, download_name=path.name)
 
 
-def download_filtered_details(export_id: str, kind: str, status: str):
+def download_filtered_details(export_id: str, kind: str, status: str, group: str = "detalhes_excedidos"):
     payload = load_result_payload(export_id)
     if payload is None:
         flash("Resultado não encontrado. Gere uma nova comparação.", "error")
@@ -1119,16 +1186,18 @@ def download_filtered_details(export_id: str, kind: str, status: str):
         flash("Tipo de exportação inválido.", "error")
         return redirect(url_for("result_page", export_id=export_id))
 
-    details = filter_details_by_contract_status(payload.get("exceeded_details", []), status)
+    details_key = DETAIL_GROUPS[group]
+    back_route = "within_details_page" if group == "detalhes_dentro" else "exceeded_details_page"
+    details = filter_details_by_contract_status(payload.get(details_key, []), status)
     if not details:
         flash("Nenhum contrato encontrado para o status escolhido.", "error")
-        return redirect(url_for("exceeded_details_page", export_id=export_id))
+        return redirect(url_for(back_route, export_id=export_id))
 
     suffix = f"_{normalize_text(status).replace(' ', '_')}" if status and status != "__all__" else ""
     path = (
-        save_detail_excel(details, export_id, suffix)
+        save_detail_excel(details, export_id, suffix, group)
         if extension == "xlsx"
-        else save_detail_pdf(details, export_id, suffix)
+        else save_detail_pdf(details, export_id, suffix, group)
     )
     return send_file(path, as_attachment=True, download_name=path.name)
 
@@ -1139,8 +1208,8 @@ def download_selected():
     group = request.args.get("group", "")
     kind = request.args.get("kind", "")
     detail_status = request.args.get("detail_status", "")
-    if group == "detalhes_excedidos" and detail_status and detail_status != "__all__":
-        return download_filtered_details(export_id, kind, detail_status)
+    if group in DETAIL_GROUPS and detail_status and detail_status != "__all__":
+        return download_filtered_details(export_id, kind, detail_status, group)
     return download(export_id, group, kind)
 
 

@@ -57,6 +57,14 @@
                 <span class="nav-text">Contratos excedidos</span>
               </a>
             {% endif %}
+            {% if within_count and within_details %}
+              <a class="{{ 'active' if active_page == 'within' else '' }}" href="{{ url_for('within_details_page', export_id=export_id) }}" title="Contratos dentro do prazo">
+                <span class="nav-icon">
+                  <svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+                </span>
+                <span class="nav-text">Contratos dentro do prazo</span>
+              </a>
+            {% endif %}
             <details class="sidebar-details">
               <summary>
                 <span class="nav-icon">
@@ -76,6 +84,9 @@
                       <option value="detalhes_excedidos">Detalhes dos excedidos</option>
                     {% endif %}
                     <option value="dentro">Dentro do prazo</option>
+                    {% if within_details %}
+                      <option value="detalhes_dentro">Detalhes dentro do prazo</option>
+                    {% endif %}
                   </select>
                 </label>
                 <button type="submit">Baixar Excel</button>
@@ -92,6 +103,9 @@
                       <option value="detalhes_excedidos">Detalhes dos excedidos</option>
                     {% endif %}
                     <option value="dentro">Dentro do prazo</option>
+                    {% if within_details %}
+                      <option value="detalhes_dentro">Detalhes dentro do prazo</option>
+                    {% endif %}
                   </select>
                 </label>
                 <button type="submit">Baixar PDF</button>

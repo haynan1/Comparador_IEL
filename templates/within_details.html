@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+
+{% block title %}Contratos dentro do prazo - Comparador IEL{% endblock %}
+{% block page_label %}Contratos dentro do prazo{% endblock %}
+
+{% block content %}
+  <section class="results">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Detalhamento</p>
+        <h2>Contratos e periodos considerados</h2>
+        {% if comparison_mode_label %}
+          <p class="result-note">Criterio usado: {{ comparison_mode_label }}</p>
+        {% endif %}
+        <p class="result-note">Limite aplicado: {{ limit_label or '2 anos' }}</p>
+        <p class="result-note">Status considerado: {{ selected_status_label or selected_status or 'Todos' }}</p>
+      </div>
+      <a class="detail-cta compact-link" href="{{ url_for('result_page', export_id=export_id) }}">Voltar ao resultado</a>
+    </div>
+
+    {% if within_details %}
+      <div class="detail-filter" data-detail-filter>
+        <div>
+          <strong>Filtrar por status do contrato</strong>
+          <p>Mostra pessoas que possuem o status escolhido e mantém todos os contratos delas visíveis.</p>
+        </div>
+        <label>
+          <span>Status</span>
+          <select data-detail-status-filter>
+            <option value="__all__">Todos os status</option>
+            {% for status in detail_status_values %}
+              <option value="{{ status }}">{{ status }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <div class="detail-filter-actions">
+          <form action="{{ url_for('download_selected') }}" method="get">
+            <input type="hidden" name="export_id" value="{{ export_id }}">
+            <input type="hidden" name="group" value="detalhes_dentro">
+            <input type="hidden" name="kind" value="excel">
+            <input type="hidden" name="detail_status" value="__all__" data-detail-status-export>
+            <button type="submit">Exportar filtro Excel</button>
+          </form>
+          <form action="{{ url_for('download_selected') }}" method="get">
+            <input type="hidden" name="export_id" value="{{ export_id }}">
+            <input type="hidden" name="group" value="detalhes_dentro">
+            <input type="hidden" name="kind" value="pdf">
+            <input type="hidden" name="detail_status" value="__all__" data-detail-status-export>
+            <button type="submit">Exportar filtro PDF</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="detail-summary-grid">
+        <div>
+          <span>Servidores dentro do prazo</span>
+          <strong data-detail-visible-people>{{ within_count }}</strong>
+        </div>
+        <div>
+          <span>Contratos listados</span>
+          <strong data-detail-visible-contracts>{{ within_details|sum(attribute='qtd_contratos') }}</strong>
+        </div>
+        <div>
+          <span>Data da analise</span>
+          <strong>{{ created_at }}</strong>
+        </div>
+      </div>
+
+      <div class="exceeded-list">
+        {% for person in within_details %}
+          <details
+            class="person-detail"
+            id="cpf-{{ person.cpf }}"
+            data-person-statuses="{{ person.contratos|map(attribute='status')|join('||') }}"
+            data-contract-count="{{ person.qtd_contratos }}"
+          >
+            <summary>
+              <span>
+                <strong>{{ person.nome }}</strong>
+                <small>{{ person.cpf }} · {{ person.status_atual }}</small>
+              </span>
+              <span class="person-metrics">
+                <b>{{ person.qtd_contratos }}</b> contratos
+                <b>{{ person.total_anos }}</b> anos
+                <b>{{ person.total_dias }}</b> dias totais
+              </span>
+            </summary>
+
+            <div class="detail-blocks">
+              <div class="detail-block">
+                <div class="detail-block-head">
+                  <strong>Periodos que entraram no total</strong>
+                  <span>{{ person.primeiro_inicio }} a {{ person.ultimo_fim }}</span>
+                </div>
+                <div class="period-strip">
+                  {% for period in person.periodos %}
+                    <div>
+                      <span>{{ period.inicio }} - {{ period.fim }}</span>
+                      <strong>{{ period.dias }} dias</strong>
+                    </div>
+                  {% endfor %}
+                </div>
+              </div>
+
+              <div class="detail-block">
+                <div class="detail-block-head">
+                  <strong>Contratos considerados</strong>
+                  <span>TCE, datas, origem e dias por registro</span>
+                </div>
+                <div class="table-wrap detail-table">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>TCE</th>
+                        <th>Status</th>
+                        <th>Inicio</th>
+                        <th>Fim da planilha</th>
+                        <th>Fim considerado</th>
+                        <th>Dias</th>
+                        <th>Origem</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {% for contract in person.contratos %}
+                        <tr data-contract-status="{{ contract.status }}">
+                          <td>{{ contract.tce }}</td>
+                          <td>{{ contract.status }}</td>
+                          <td>{{ contract.inicio }}</td>
+                          <td>{{ contract.fim_planilha or '-' }}</td>
+                          <td>{{ contract.fim_considerado }}</td>
+                          <td>{{ contract.dias }}</td>
+                          <td>{{ contract.arquivo_origem }} linha {{ contract.linha_origem }}</td>
+                        </tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </details>
+        {% endfor %}
+      </div>
+      <div class="empty-state detail-filter-empty" data-detail-filter-empty hidden>
+        <strong>Nenhum servidor encontrado para este status.</strong>
+        <p>Escolha outro status ou volte para Todos os status.</p>
+      </div>
+    {% else %}
+      <div class="empty-state">
+        <strong>Nenhum servidor dentro do prazo neste resultado.</strong>
+        <p>Quando houver servidores dentro do limite, os contratos e periodos considerados aparecem aqui.</p>
+      </div>
+    {% endif %}
+  </section>
+{% endblock %}

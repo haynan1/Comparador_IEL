@@ -303,8 +303,29 @@ function setupExceededDetailFilter() {
   applyFilter();
 }
 
+function openTargetedDetail() {
+  function openFromHash() {
+    const hash = window.location.hash;
+    if (!hash || hash.length < 2) return;
+    let target;
+    try {
+      target = document.querySelector(hash);
+    } catch (error) {
+      return;
+    }
+    if (target && target.tagName === "DETAILS") {
+      target.open = true;
+      target.scrollIntoView({ block: "start" });
+    }
+  }
+
+  openFromHash();
+  window.addEventListener("hashchange", openFromHash);
+}
+
 setupTheme();
 setupSidebar();
+openTargetedDetail();
 setupMultiSelects();
 setupDropZone();
 setupFormLoading();
