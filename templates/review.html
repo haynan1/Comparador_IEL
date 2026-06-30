@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
 {% block title %}Conferência - Comparador IEL{% endblock %}
+{% block page_label %}Conferência de colunas{% endblock %}
 
 {% block content %}
   <section class="results">
@@ -11,7 +12,7 @@
       </div>
     </div>
 
-    <form action="{{ url_for('compare') }}" method="post">
+    <form action="{{ url_for('compare') }}" method="post" data-loading="Comparando...">
       <input type="hidden" name="file_count" value="{{ files|length }}">
 
       <div class="analysis-options">
@@ -112,5 +113,4 @@
       {% endfor %}
     </form>
   </section>
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
 {% endblock %}

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
 {% block title %}Nova comparação - Comparador IEL{% endblock %}
+{% block page_label %}Nova comparação{% endblock %}
 
 {% block content %}
   <section class="panel">
@@ -11,10 +12,19 @@
       </div>
     </div>
 
-    <form class="upload" action="{{ url_for('inspect') }}" method="post" enctype="multipart/form-data">
-      <label for="files">Planilhas de contratos</label>
-      <input id="files" name="files" type="file" multiple accept=".xlsx,.xls,.xlsm,.xlsb,.ods,.csv" required>
-      <button type="submit">Analisar colunas</button>
+    <form action="{{ url_for('inspect') }}" method="post" enctype="multipart/form-data" data-loading="Analisando colunas...">
+      <div class="drop-zone" id="drop-zone">
+        <div class="drop-zone-icon">
+          <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        </div>
+        <p class="drop-label">Arraste as planilhas aqui ou <span>clique para selecionar</span></p>
+        <p class="drop-hint">.xlsx · .xls · .xlsm · .xlsb · .ods · .csv</p>
+        <input id="files" name="files" type="file" multiple accept=".xlsx,.xls,.xlsm,.xlsb,.ods,.csv" required>
+        <div class="drop-files" id="drop-files"></div>
+      </div>
+      <div class="drop-submit">
+        <button type="submit" id="upload-submit">Analisar colunas</button>
+      </div>
     </form>
 
     <div class="columns">
