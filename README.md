@@ -10,7 +10,8 @@ Aplicação Flask para comparar registros de contratos por CPF e identificar ser
 - Filtro por um ou mais valores da coluna `Status`, sem necessidade de usar Ctrl.
 - Escolha da data de referência:
   - considerar somente até hoje;
-  - considerar a data final da planilha.
+  - considerar a data final da planilha;
+  - escolher uma data de encerramento para contratos ativos.
 - Identificação de CPFs duplicados.
 - União de períodos sobrepostos para evitar contagem dobrada de dias.
 - Painel de erros e avisos da análise.

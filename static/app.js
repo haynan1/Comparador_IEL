@@ -108,6 +108,25 @@ function setupMultiSelects() {
   });
 }
 
+function setupComparisonDateMode() {
+  const modeInputs = Array.from(document.querySelectorAll('input[name="comparison_date_mode"]'));
+  const activeEndDate = document.querySelector("[data-active-end-date]");
+
+  if (!modeInputs.length || !activeEndDate) return;
+
+  function syncActiveEndDate() {
+    const selected = modeInputs.find((input) => input.checked);
+    const enabled = selected && selected.value === "active_end_date";
+    activeEndDate.disabled = !enabled;
+    activeEndDate.required = Boolean(enabled);
+  }
+
+  modeInputs.forEach((input) => {
+    input.addEventListener("change", syncActiveEndDate);
+  });
+  syncActiveEndDate();
+}
+
 function setupDropZone() {
   const dropZone = document.getElementById("drop-zone");
   const fileInput = document.getElementById("files");
@@ -258,21 +277,101 @@ function setupLimitControl() {
   }
 }
 
+function normalizeSearchValue(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function searchDigits(value) {
+  return String(value || "").replace(/\D/g, "");
+}
+
+function matchesPersonSearch(target, query) {
+  const normalizedQuery = normalizeSearchValue(query);
+  const queryDigits = searchDigits(query);
+
+  if (!normalizedQuery && !queryDigits) {
+    return true;
+  }
+
+  const normalizedTarget = normalizeSearchValue(target);
+  const targetDigits = searchDigits(target);
+  return (
+    (normalizedQuery && normalizedTarget.includes(normalizedQuery)) ||
+    (queryDigits && targetDigits.includes(queryDigits))
+  );
+}
+
+function setupResultSearch() {
+  const searchInput = document.querySelector("[data-person-search]");
+  const people = Array.from(document.querySelectorAll("[data-search-person]"));
+  const emptyState = document.querySelector("[data-search-empty]");
+
+  if (!searchInput || !people.length || document.querySelector("[data-detail-filter]")) return;
+
+  function applySearch() {
+    let visibleCount = 0;
+    people.forEach((person) => {
+      const matches = matchesPersonSearch(person.dataset.searchText, searchInput.value);
+      person.hidden = !matches;
+      if (matches) {
+        visibleCount += 1;
+      }
+    });
+    if (emptyState) emptyState.hidden = visibleCount > 0;
+  }
+
+  searchInput.addEventListener("input", applySearch);
+  applySearch();
+}
+
 function setupExceededDetailFilter() {
   const filter = document.querySelector("[data-detail-status-filter]");
+  const searchInput = document.querySelector("[data-detail-filter] [data-person-search]");
   const people = Array.from(document.querySelectorAll("[data-person-statuses]"));
   const visiblePeople = document.querySelector("[data-detail-visible-people]");
   const visibleContracts = document.querySelector("[data-detail-visible-contracts]");
   const emptyState = document.querySelector("[data-detail-filter-empty]");
-  const exportFields = Array.from(document.querySelectorAll("[data-detail-status-export]"));
+  const exportForms = Array.from(document.querySelectorAll("[data-detail-status-export-form]"));
 
   if (!filter || !people.length) return;
 
+  const summary = filter.querySelector("summary");
+  const allOption = filter.querySelector("[data-detail-status-all]");
+  const statusOptions = Array.from(filter.querySelectorAll("[data-detail-status-option]"));
+
+  if (!summary || !allOption) return;
+
+  function selectedStatuses() {
+    if (allOption.checked) {
+      return [];
+    }
+    return statusOptions.filter((option) => option.checked).map((option) => option.value);
+  }
+
+  function syncSummary(selected) {
+    const text =
+      !selected.length
+        ? "Todos os status"
+        : selected.length <= 2
+        ? selected.join(", ")
+        : `${selected.length} status selecionados`;
+    const textNode = Array.from(summary.childNodes).find((n) => n.nodeType === Node.TEXT_NODE);
+    if (textNode) {
+      textNode.nodeValue = text;
+    } else {
+      summary.insertBefore(document.createTextNode(text), summary.firstChild);
+    }
+  }
+
   function applyFilter() {
-    const selected = filter.value;
-    exportFields.forEach((field) => {
-      field.value = selected;
-    });
+    const selected = selectedStatuses();
+    const selectedSet = new Set(selected);
+    syncSummary(selected);
     let peopleCount = 0;
     let contractCount = 0;
 
@@ -281,11 +380,13 @@ function setupExceededDetailFilter() {
         .split("||")
         .map((status) => status.trim())
         .filter(Boolean);
-      const matches = selected === "__all__" || statuses.includes(selected);
+      const matchesStatus = !selected.length || statuses.some((status) => selectedSet.has(status));
+      const matchesSearch = matchesPersonSearch(person.dataset.searchText, searchInput ? searchInput.value : "");
+      const matches = matchesStatus && matchesSearch;
       person.hidden = !matches;
 
       person.querySelectorAll("[data-contract-status]").forEach((row) => {
-        row.classList.toggle("matching-status", selected !== "__all__" && row.dataset.contractStatus === selected);
+        row.classList.toggle("matching-status", selectedSet.has(row.dataset.contractStatus));
       });
 
       if (matches) {
@@ -299,7 +400,55 @@ function setupExceededDetailFilter() {
     if (emptyState) emptyState.hidden = peopleCount > 0;
   }
 
-  filter.addEventListener("change", applyFilter);
+  allOption.addEventListener("change", () => {
+    if (allOption.checked) {
+      statusOptions.forEach((option) => {
+        option.checked = false;
+      });
+    } else if (!statusOptions.some((option) => option.checked)) {
+      allOption.checked = true;
+    }
+    applyFilter();
+  });
+
+  statusOptions.forEach((option) => {
+    option.addEventListener("change", () => {
+      if (option.checked) {
+        allOption.checked = false;
+      }
+      if (!statusOptions.some((item) => item.checked)) {
+        allOption.checked = true;
+      }
+      applyFilter();
+    });
+  });
+
+  if (searchInput) {
+    searchInput.addEventListener("input", applyFilter);
+  }
+
+  exportForms.forEach((form) => {
+    form.addEventListener("submit", () => {
+      form.querySelectorAll("[data-generated-detail-status]").forEach((field) => field.remove());
+      const selected = selectedStatuses();
+      const values = selected.length ? selected : ["__all__"];
+      values.forEach((status) => {
+        const field = document.createElement("input");
+        field.type = "hidden";
+        field.name = "detail_status";
+        field.value = status;
+        field.dataset.generatedDetailStatus = "true";
+        form.appendChild(field);
+      });
+    });
+  });
+
+  document.addEventListener("click", (event) => {
+    if (!filter.contains(event.target)) {
+      filter.removeAttribute("open");
+    }
+  });
+
   applyFilter();
 }
 
@@ -327,6 +476,8 @@ setupTheme();
 setupSidebar();
 openTargetedDetail();
 setupMultiSelects();
+setupComparisonDateMode();
+setupResultSearch();
 setupDropZone();
 setupFormLoading();
 setupClearRecordsModal();

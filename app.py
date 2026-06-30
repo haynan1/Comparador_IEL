@@ -48,6 +48,7 @@ DETAIL_GROUPS = {
     "detalhes_excedidos": "exceeded_details",
     "detalhes_dentro": "within_details",
 }
+RESULT_EXPORT_INTERNAL_COLUMNS = ["tces"]
 DEFAULT_LIMIT_YEARS = 2
 # Média de dias por ano considerando bissextos (365 dias + 1/4 de dia).
 # Evita o desvio sistemático de ~1 dia a cada 4 anos que ocorre com o valor fixo 365.
@@ -88,15 +89,10 @@ def add_history_entry(
     total_count: int,
     exceeded_count: int,
     within_count: int,
-    mode: str,
+    comparison_mode_label: str,
     selected_status_label: str,
     limit_label: str,
 ) -> None:
-    today_label = date.today().strftime("%d/%m/%Y")
-    labels = {
-        "today": f"Somente até hoje ({today_label})",
-        "final_date": "Data final da planilha",
-    }
     history = load_history()
     history.insert(
         0,
@@ -106,7 +102,7 @@ def add_history_entry(
             "total_count": total_count,
             "exceeded_count": exceeded_count,
             "within_count": within_count,
-            "comparison_mode": labels.get(mode, "Somente até hoje"),
+            "comparison_mode": comparison_mode_label,
             "selected_status": selected_status_label,
             "detail_export_available": exceeded_count > 0,
             "within_detail_export_available": within_count > 0,
@@ -137,6 +133,7 @@ def base_context(**context):
         "status_values": [],
         "selected_status_label": "Todos",
         "selected_status": None,
+        "today_iso": date.today().isoformat(),
         "limit_years": DEFAULT_LIMIT_YEARS,
         "limit_label": "2 anos",
     }
@@ -168,6 +165,25 @@ def load_result_payload(export_id: str) -> dict | None:
         return None
 
 
+def enrich_result_search_data(payload: dict) -> dict:
+    tces_by_cpf: dict[str, set[str]] = {}
+    for details_key in DETAIL_GROUPS.values():
+        for person in payload.get(details_key, []):
+            cpf = str(person.get("cpf", ""))
+            if not cpf:
+                continue
+            tces_by_cpf.setdefault(cpf, set()).update(
+                str(contract.get("tce", "")).strip()
+                for contract in person.get("contratos", [])
+                if str(contract.get("tce", "")).strip()
+            )
+
+    for row in payload.get("result", []):
+        if not row.get("tces"):
+            row["tces"] = " ".join(sorted(tces_by_cpf.get(str(row.get("cpf", "")), set())))
+    return payload
+
+
 def selected_statuses_from_form(form) -> list[str]:
     selected = [status for status in form.getlist("status_filter") if status]
     if not selected or "__all__" in selected:
@@ -183,6 +199,25 @@ def format_date(value: object) -> str:
     if pd.isna(value):
         return ""
     return pd.Timestamp(value).strftime("%d/%m/%Y")
+
+
+def comparison_settings_from_form(form) -> tuple[str, pd.Timestamp, str]:
+    mode = form.get("comparison_date_mode", "today")
+    if mode not in {"today", "final_date", "active_end_date"}:
+        mode = "today"
+
+    today = pd.Timestamp(date.today())
+    if mode == "today":
+        return mode, today, f"Somente até hoje ({format_date(today)})"
+    if mode == "final_date":
+        return mode, today, "Data final da planilha"
+
+    raw_date = str(form.get("active_end_date", "")).strip()
+    reference_date = pd.to_datetime(raw_date, format="%Y-%m-%d", errors="coerce")
+    if pd.isna(reference_date):
+        raise ValueError("Informe uma data válida para o encerramento dos contratos ativos.")
+    reference_date = pd.Timestamp(reference_date).normalize()
+    return mode, reference_date, f"Contratos ativos até {format_date(reference_date)}"
 
 
 def parse_limit_years(value: object) -> float:
@@ -318,10 +353,7 @@ def prepare_contracts_from_mapping(form) -> tuple[pd.DataFrame, list[dict]]:
     frames = []
     report = []
     file_count = int(form.get("file_count", "0"))
-    comparison_date_mode = form.get("comparison_date_mode", "today")
-    if comparison_date_mode not in {"today", "final_date"}:
-        comparison_date_mode = "today"
-    today = pd.Timestamp(date.today())
+    comparison_date_mode, reference_date, _ = comparison_settings_from_form(form)
 
     for index in range(file_count):
         saved_name = form.get(f"file_{index}_saved", "")
@@ -382,9 +414,9 @@ def prepare_contracts_from_mapping(form) -> tuple[pd.DataFrame, list[dict]]:
             }
         )
 
-    contracts["fim_calculado"] = contracts["fim"].fillna(today)
-    if comparison_date_mode == "today":
-        contracts["fim_calculado"] = contracts["fim_calculado"].clip(upper=today)
+    contracts["fim_calculado"] = contracts["fim"].fillna(reference_date)
+    if comparison_date_mode in {"today", "active_end_date"}:
+        contracts["fim_calculado"] = contracts["fim_calculado"].clip(upper=reference_date)
     contracts.loc[inverted_dates, "fim_calculado"] = contracts.loc[inverted_dates, "inicio"] - pd.Timedelta(days=1)
     descartadas_invalidas = int((empty_cpf | invalid_start).sum())
     contracts = contracts[contracts["cpf"].ne("") & contracts["inicio"].notna()].copy()
@@ -478,6 +510,7 @@ def summarize_contracts(contracts: pd.DataFrame) -> pd.DataFrame:
                 "ultimo_fim": last_end,
                 "total_dias": total_days,
                 "qtd_contratos": len(group),
+                "tces": " ".join(sorted({str(tce).strip() for tce in group["tce"] if str(tce).strip()})),
                 "arquivos": ", ".join(sorted(set(group["arquivo_origem"]))),
             }
         )
@@ -551,13 +584,21 @@ def detail_status_values(details: list[dict]) -> list[str]:
     )
 
 
-def filter_details_by_contract_status(details: list[dict], status: str) -> list[dict]:
-    if not status or status == "__all__":
+def selected_detail_statuses_from_request() -> list[str]:
+    selected = [status for status in request.args.getlist("detail_status") if status]
+    if not selected or "__all__" in selected:
+        return []
+    return selected
+
+
+def filter_details_by_contract_statuses(details: list[dict], statuses: list[str]) -> list[dict]:
+    if not statuses:
         return details
+    selected = set(statuses)
     return [
         person
         for person in details
-        if any(contract.get("status") == status for contract in person.get("contratos", []))
+        if any(contract.get("status") in selected for contract in person.get("contratos", []))
     ]
 
 
@@ -683,6 +724,7 @@ def compare_contracts(contracts: pd.DataFrame, limit_years: float = 2) -> pd.Dat
             "total_anos",
             "dias_excedentes",
             "resultado",
+            "tces",
             "arquivos",
         ]
     ]
@@ -690,10 +732,12 @@ def compare_contracts(contracts: pd.DataFrame, limit_years: float = 2) -> pd.Dat
 
 def filtered_result(result: pd.DataFrame, group: str) -> pd.DataFrame:
     if group == "excedidos":
-        return result[result["dias_excedentes"] > 0].copy()
-    if group == "dentro":
-        return result[result["dias_excedentes"] <= 0].copy()
-    return result.copy()
+        data = result[result["dias_excedentes"] > 0].copy()
+    elif group == "dentro":
+        data = result[result["dias_excedentes"] <= 0].copy()
+    else:
+        data = result.copy()
+    return data.drop(columns=RESULT_EXPORT_INTERNAL_COLUMNS, errors="ignore")
 
 
 def style_excel_worksheet(worksheet, widths: dict[str, int] | None = None) -> None:
@@ -1041,14 +1085,9 @@ def inspect():
 @app.route("/compare", methods=["POST"])
 def compare():
     try:
-        comparison_date_mode = request.form.get("comparison_date_mode", "today")
+        _, _, comparison_mode_label = comparison_settings_from_form(request.form)
         limit_years = parse_limit_years(request.form.get("limit_years", DEFAULT_LIMIT_YEARS))
         limit_label = format_limit_label(limit_years)
-        comparison_mode_label = (
-            f"Somente até hoje ({date.today().strftime('%d/%m/%Y')})"
-            if comparison_date_mode == "today"
-            else "Data final da planilha"
-        )
         contracts, analysis_report, stats = prepare_contracts_from_mapping(request.form)
         result = compare_contracts(contracts, limit_years)
         exceeded_details = build_exceeded_details(contracts, result)
@@ -1064,7 +1103,7 @@ def compare():
             len(result),
             exceeded_count,
             within_count,
-            comparison_date_mode,
+            comparison_mode_label,
             selected_status_label,
             limit_label,
         )
@@ -1100,6 +1139,7 @@ def result_page(export_id: str):
     if payload is None:
         flash("Resultado não encontrado. Gere uma nova comparação.", "error")
         return redirect(url_for("index"))
+    payload = enrich_result_search_data(payload)
     return render_template("result.html", **base_context(active_page="result", **payload))
 
 
@@ -1175,7 +1215,7 @@ def download(export_id: str, group: str, kind: str):
     return send_file(path, as_attachment=True, download_name=path.name)
 
 
-def download_filtered_details(export_id: str, kind: str, status: str, group: str = "detalhes_excedidos"):
+def download_filtered_details(export_id: str, kind: str, statuses: list[str], group: str = "detalhes_excedidos"):
     payload = load_result_payload(export_id)
     if payload is None:
         flash("Resultado não encontrado. Gere uma nova comparação.", "error")
@@ -1188,12 +1228,16 @@ def download_filtered_details(export_id: str, kind: str, status: str, group: str
 
     details_key = DETAIL_GROUPS[group]
     back_route = "within_details_page" if group == "detalhes_dentro" else "exceeded_details_page"
-    details = filter_details_by_contract_status(payload.get(details_key, []), status)
+    details = filter_details_by_contract_statuses(payload.get(details_key, []), statuses)
     if not details:
-        flash("Nenhum contrato encontrado para o status escolhido.", "error")
+        flash("Nenhum contrato encontrado para os status escolhidos.", "error")
         return redirect(url_for(back_route, export_id=export_id))
 
-    suffix = f"_{normalize_text(status).replace(' ', '_')}" if status and status != "__all__" else ""
+    if statuses:
+        suffix_text = "_".join(normalize_text(status).replace(" ", "_") for status in statuses)
+        suffix = f"_{suffix_text[:80]}"
+    else:
+        suffix = ""
     path = (
         save_detail_excel(details, export_id, suffix, group)
         if extension == "xlsx"
@@ -1207,9 +1251,10 @@ def download_selected():
     export_id = request.args.get("export_id", "")
     group = request.args.get("group", "")
     kind = request.args.get("kind", "")
-    detail_status = request.args.get("detail_status", "")
-    if group in DETAIL_GROUPS and detail_status and detail_status != "__all__":
-        return download_filtered_details(export_id, kind, detail_status, group)
+    if group in DETAIL_GROUPS:
+        detail_statuses = selected_detail_statuses_from_request()
+        if detail_statuses:
+            return download_filtered_details(export_id, kind, detail_statuses, group)
     return download(export_id, group, kind)
 
 

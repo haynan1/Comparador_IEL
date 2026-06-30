@@ -81,6 +81,13 @@
       </div>
     {% endif %}
 
+    <div class="search-panel">
+      <label>
+        <span>Pesquisar por CPF, nome ou TCE</span>
+        <input type="search" placeholder="Digite CPF, nome ou TCE" data-person-search>
+      </label>
+    </div>
+
     <div class="table-wrap">
       <table>
         <thead>
@@ -100,7 +107,11 @@
         </thead>
         <tbody>
           {% for row in result %}
-            <tr class="{{ 'danger' if row.dias_excedentes > 0 else '' }}">
+            <tr
+              class="{{ 'danger' if row.dias_excedentes > 0 else '' }}"
+              data-search-person
+              data-search-text="{{ row.cpf }} {{ row.nome }} {{ row.tces or '' }}"
+            >
               <td>{{ row.cpf }}</td>
               <td>{{ row.nome }}</td>
               <td>{{ row.status_atual }}</td>
@@ -124,6 +135,10 @@
           {% endfor %}
         </tbody>
       </table>
+    </div>
+    <div class="empty-state search-empty" data-search-empty hidden>
+      <strong>Nenhum servidor encontrado.</strong>
+      <p>Confira o CPF, nome ou TCE pesquisado.</p>
     </div>
   </section>
 {% endblock %}

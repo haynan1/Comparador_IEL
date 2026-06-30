@@ -27,6 +27,18 @@
             <input type="radio" name="comparison_date_mode" value="final_date">
             Considerar a data final da planilha
           </label>
+          <label>
+            <input type="radio" name="comparison_date_mode" value="active_end_date" data-active-end-mode>
+            Encerrar contratos ativos em
+          </label>
+          <input
+            type="date"
+            name="active_end_date"
+            value="{{ today_iso }}"
+            max="9999-12-31"
+            data-active-end-date
+            disabled
+          >
         </div>
 
         <div class="filter-box">

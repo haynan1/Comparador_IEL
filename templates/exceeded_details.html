@@ -24,28 +24,41 @@
           <strong>Filtrar por status do contrato</strong>
           <p>Mostra pessoas que possuem o status escolhido e mantém todos os contratos delas visíveis.</p>
         </div>
-        <label>
+        <div class="detail-search-picker">
+          <label>
+            <span>Pesquisar</span>
+            <input type="search" placeholder="CPF, nome ou TCE" data-person-search>
+          </label>
+        </div>
+        <div class="detail-status-picker">
           <span>Status</span>
-          <select data-detail-status-filter>
-            <option value="__all__">Todos os status</option>
-            {% for status in detail_status_values %}
-              <option value="{{ status }}">{{ status }}</option>
-            {% endfor %}
-          </select>
-        </label>
+          <details class="multi-select" data-detail-status-filter>
+            <summary>Todos os status</summary>
+            <div class="multi-select-menu">
+              <label>
+                <input type="checkbox" value="__all__" checked data-detail-status-all>
+                <span>Todos os status</span>
+              </label>
+              {% for status in detail_status_values %}
+                <label>
+                  <input type="checkbox" value="{{ status }}" data-detail-status-option>
+                  <span>{{ status }}</span>
+                </label>
+              {% endfor %}
+            </div>
+          </details>
+        </div>
         <div class="detail-filter-actions">
-          <form action="{{ url_for('download_selected') }}" method="get">
+          <form action="{{ url_for('download_selected') }}" method="get" data-detail-status-export-form>
             <input type="hidden" name="export_id" value="{{ export_id }}">
             <input type="hidden" name="group" value="detalhes_excedidos">
             <input type="hidden" name="kind" value="excel">
-            <input type="hidden" name="detail_status" value="__all__" data-detail-status-export>
             <button type="submit">Exportar filtro Excel</button>
           </form>
-          <form action="{{ url_for('download_selected') }}" method="get">
+          <form action="{{ url_for('download_selected') }}" method="get" data-detail-status-export-form>
             <input type="hidden" name="export_id" value="{{ export_id }}">
             <input type="hidden" name="group" value="detalhes_excedidos">
             <input type="hidden" name="kind" value="pdf">
-            <input type="hidden" name="detail_status" value="__all__" data-detail-status-export>
             <button type="submit">Exportar filtro PDF</button>
           </form>
         </div>
@@ -72,8 +85,9 @@
             class="person-detail"
             id="cpf-{{ person.cpf }}"
             data-person-statuses="{{ person.contratos|map(attribute='status')|join('||') }}"
+            data-search-person
+            data-search-text="{{ person.cpf }} {{ person.nome }} {{ person.contratos|map(attribute='tce')|join(' ') }}"
             data-contract-count="{{ person.qtd_contratos }}"
-            open
           >
             <summary>
               <span>
@@ -142,8 +156,8 @@
         {% endfor %}
       </div>
       <div class="empty-state detail-filter-empty" data-detail-filter-empty hidden>
-        <strong>Nenhum servidor encontrado para este status.</strong>
-        <p>Escolha outro status ou volte para Todos os status.</p>
+        <strong>Nenhum servidor encontrado para estes status.</strong>
+        <p>Escolha outros status ou volte para Todos os status.</p>
       </div>
     {% else %}
       <div class="empty-state">

@@ -868,6 +868,8 @@ h2 {
 /* Form controls */
 input[type="file"],
 input[type="number"],
+input[type="date"],
+input[type="search"],
 select {
   width: 100%;
   border: 1px solid var(--line);
@@ -881,9 +883,23 @@ select {
 
 input[type="file"]:focus,
 input[type="number"]:focus,
+input[type="date"]:focus,
+input[type="search"]:focus,
 select:focus {
   outline: none;
   border-color: var(--accent);
+}
+
+.option-box input[type="date"] {
+  width: auto;
+  min-width: 154px;
+  min-height: 38px;
+  padding-block: 8px;
+}
+
+.option-box input[type="date"]:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 /* Buttons */
@@ -1114,6 +1130,31 @@ tr.danger td {
   text-underline-offset: 3px;
 }
 
+.search-panel {
+  margin-top: 18px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: var(--surface-2);
+}
+
+.search-panel label,
+.detail-search-picker label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.search-panel input {
+  max-width: 420px;
+}
+
+.search-empty {
+  margin-top: 14px;
+}
+
 /* Empty state */
 .empty-state,
 .analysis-report {
@@ -1230,7 +1271,7 @@ tr.danger td {
 
 .detail-filter {
   display: grid;
-  grid-template-columns: minmax(420px, 1fr) 220px auto;
+  grid-template-columns: minmax(220px, 1fr) minmax(220px, 260px) minmax(240px, 280px) auto;
   align-items: end;
   gap: 12px;
   margin-top: 20px;
@@ -1251,7 +1292,13 @@ tr.danger td {
   max-width: none;
 }
 
-.detail-filter label {
+.detail-filter > div:first-child {
+  min-width: 0;
+}
+
+.detail-filter label,
+.detail-search-picker,
+.detail-status-picker {
   display: grid;
   gap: 6px;
   color: var(--muted);
@@ -1259,8 +1306,18 @@ tr.danger td {
   font-weight: 500;
 }
 
-.detail-filter select {
+.detail-filter select,
+.detail-filter input[type="search"] {
   height: 42px;
+}
+
+.detail-status-picker .multi-select {
+  min-width: 0;
+}
+
+.detail-status-picker .multi-select-menu {
+  left: 0;
+  right: 0;
 }
 
 .detail-filter-actions {
@@ -1424,7 +1481,11 @@ tr.danger td {
 
 @media (max-width: 1180px) {
   .detail-filter {
-    grid-template-columns: 1fr 220px;
+    grid-template-columns: minmax(0, 1fr) minmax(240px, 280px);
+  }
+
+  .detail-filter > div:first-child {
+    grid-column: 1 / -1;
   }
 
   .detail-filter-actions {
