@@ -1203,6 +1203,60 @@ tr.danger td {
   margin-top: 20px;
 }
 
+.detail-filter {
+  display: grid;
+  grid-template-columns: minmax(420px, 1fr) 220px auto;
+  align-items: end;
+  gap: 12px;
+  margin-top: 20px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  background: var(--surface-2);
+}
+
+.detail-filter strong {
+  font-size: 13.5px;
+}
+
+.detail-filter p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  max-width: none;
+}
+
+.detail-filter label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.detail-filter select {
+  height: 42px;
+}
+
+.detail-filter-actions {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  gap: 8px;
+  align-items: end;
+  justify-content: end;
+}
+
+.detail-filter-actions form,
+.detail-filter-actions button {
+  width: auto;
+}
+
+.detail-filter-actions button {
+  min-height: 42px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+}
+
 .detail-summary-grid > div {
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -1331,6 +1385,27 @@ tr.danger td {
 
 .detail-table table {
   min-width: 900px;
+}
+
+.detail-table tr.matching-status td {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 700;
+}
+
+.detail-filter-empty {
+  margin-top: 14px;
+}
+
+@media (max-width: 1180px) {
+  .detail-filter {
+    grid-template-columns: 1fr 220px;
+  }
+
+  .detail-filter-actions {
+    grid-column: 1 / -1;
+    justify-content: start;
+  }
 }
 
 /* Modal */
@@ -1467,7 +1542,12 @@ tr.danger td {
   .export-selectors.compact,
   .detail-summary-grid,
   .history-item,
-  .filter-box {
+  .filter-box,
+  .detail-filter {
+    grid-template-columns: 1fr;
+  }
+
+  .detail-filter-actions {
     grid-template-columns: 1fr;
   }
 

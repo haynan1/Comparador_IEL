@@ -506,6 +506,27 @@ def build_exceeded_details(contracts: pd.DataFrame, result: pd.DataFrame) -> lis
     return details
 
 
+def detail_status_values(details: list[dict]) -> list[str]:
+    return sorted(
+        {
+            contract["status"]
+            for person in details
+            for contract in person.get("contratos", [])
+            if contract.get("status")
+        }
+    )
+
+
+def filter_details_by_contract_status(details: list[dict], status: str) -> list[dict]:
+    if not status or status == "__all__":
+        return details
+    return [
+        person
+        for person in details
+        if any(contract.get("status") == status for contract in person.get("contratos", []))
+    ]
+
+
 def flatten_exceeded_details(details: list[dict]) -> pd.DataFrame:
     columns = [
         "cpf",
@@ -669,8 +690,8 @@ def save_excel(data: pd.DataFrame, export_id: str, group: str) -> Path:
     return path
 
 
-def save_detail_excel(details: list[dict], export_id: str) -> Path:
-    path = EXPORT_DIR / f"comparacao_detalhes_excedidos_{export_id}.xlsx"
+def save_detail_excel(details: list[dict], export_id: str, suffix: str = "") -> Path:
+    path = EXPORT_DIR / f"comparacao_detalhes_excedidos{suffix}_{export_id}.xlsx"
     summary = detail_summary_frame(details)
     periods = detail_periods_frame(details)
     contracts = flatten_exceeded_details(details).drop(columns=["periodos_consolidados"], errors="ignore")
@@ -766,8 +787,8 @@ def build_pdf_table(data: list[list], widths: list[int], header_rows: int = 1) -
     return table
 
 
-def save_detail_pdf(details: list[dict], export_id: str) -> Path:
-    path = EXPORT_DIR / f"comparacao_detalhes_excedidos_{export_id}.pdf"
+def save_detail_pdf(details: list[dict], export_id: str, suffix: str = "") -> Path:
+    path = EXPORT_DIR / f"comparacao_detalhes_excedidos{suffix}_{export_id}.pdf"
     doc = SimpleDocTemplate(
         str(path),
         pagesize=landscape(A4),
@@ -1028,7 +1049,14 @@ def exceeded_details_page(export_id: str):
     if payload.get("exceeded_count") and not payload.get("exceeded_details"):
         flash("Este resultado foi gerado antes do detalhamento por TCE. Gere uma nova comparação para ver os contratos excedidos.", "error")
         return redirect(url_for("result_page", export_id=export_id))
-    return render_template("exceeded_details.html", **base_context(active_page="details", **payload))
+    return render_template(
+        "exceeded_details.html",
+        **base_context(
+            active_page="details",
+            detail_status_values=detail_status_values(payload.get("exceeded_details", [])),
+            **payload,
+        ),
+    )
 
 
 @app.route("/historico")
@@ -1065,11 +1093,39 @@ def download(export_id: str, group: str, kind: str):
     return send_file(path, as_attachment=True, download_name=path.name)
 
 
+def download_filtered_details(export_id: str, kind: str, status: str):
+    payload = load_result_payload(export_id)
+    if payload is None:
+        flash("Resultado não encontrado. Gere uma nova comparação.", "error")
+        return redirect(url_for("index"))
+
+    extension = "xlsx" if kind == "excel" else "pdf" if kind == "pdf" else None
+    if extension is None:
+        flash("Tipo de exportação inválido.", "error")
+        return redirect(url_for("result_page", export_id=export_id))
+
+    details = filter_details_by_contract_status(payload.get("exceeded_details", []), status)
+    if not details:
+        flash("Nenhum contrato encontrado para o status escolhido.", "error")
+        return redirect(url_for("exceeded_details_page", export_id=export_id))
+
+    suffix = f"_{normalize_text(status).replace(' ', '_')}" if status and status != "__all__" else ""
+    path = (
+        save_detail_excel(details, export_id, suffix)
+        if extension == "xlsx"
+        else save_detail_pdf(details, export_id, suffix)
+    )
+    return send_file(path, as_attachment=True, download_name=path.name)
+
+
 @app.route("/download-selected")
 def download_selected():
     export_id = request.args.get("export_id", "")
     group = request.args.get("group", "")
     kind = request.args.get("kind", "")
+    detail_status = request.args.get("detail_status", "")
+    if group == "detalhes_excedidos" and detail_status and detail_status != "__all__":
+        return download_filtered_details(export_id, kind, detail_status)
     return download(export_id, group, kind)
 
 

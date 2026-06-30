@@ -258,6 +258,51 @@ function setupLimitControl() {
   }
 }
 
+function setupExceededDetailFilter() {
+  const filter = document.querySelector("[data-detail-status-filter]");
+  const people = Array.from(document.querySelectorAll("[data-person-statuses]"));
+  const visiblePeople = document.querySelector("[data-detail-visible-people]");
+  const visibleContracts = document.querySelector("[data-detail-visible-contracts]");
+  const emptyState = document.querySelector("[data-detail-filter-empty]");
+  const exportFields = Array.from(document.querySelectorAll("[data-detail-status-export]"));
+
+  if (!filter || !people.length) return;
+
+  function applyFilter() {
+    const selected = filter.value;
+    exportFields.forEach((field) => {
+      field.value = selected;
+    });
+    let peopleCount = 0;
+    let contractCount = 0;
+
+    people.forEach((person) => {
+      const statuses = (person.dataset.personStatuses || "")
+        .split("||")
+        .map((status) => status.trim())
+        .filter(Boolean);
+      const matches = selected === "__all__" || statuses.includes(selected);
+      person.hidden = !matches;
+
+      person.querySelectorAll("[data-contract-status]").forEach((row) => {
+        row.classList.toggle("matching-status", selected !== "__all__" && row.dataset.contractStatus === selected);
+      });
+
+      if (matches) {
+        peopleCount += 1;
+        contractCount += Number(person.dataset.contractCount || 0);
+      }
+    });
+
+    if (visiblePeople) visiblePeople.textContent = String(peopleCount);
+    if (visibleContracts) visibleContracts.textContent = String(contractCount);
+    if (emptyState) emptyState.hidden = peopleCount > 0;
+  }
+
+  filter.addEventListener("change", applyFilter);
+  applyFilter();
+}
+
 setupTheme();
 setupSidebar();
 setupMultiSelects();
@@ -265,3 +310,4 @@ setupDropZone();
 setupFormLoading();
 setupClearRecordsModal();
 setupLimitControl();
+setupExceededDetailFilter();
