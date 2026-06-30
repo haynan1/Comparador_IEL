@@ -393,6 +393,8 @@ select {
 .sidebar-footer button,
 .clear-form button {
   width: 100%;
+  justify-content: center;
+  text-align: center;
 }
 
 :root[data-sidebar="collapsed"] .sidebar-footer {
@@ -403,7 +405,7 @@ select {
 .theme-toggle {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
   gap: 8px;
 }
 
